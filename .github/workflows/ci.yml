@@ -6,6 +6,21 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: owner
+          POSTGRES_PASSWORD: owner_password
+          POSTGRES_DB: app
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U owner -d app" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      REQUIRE_DB: "1"
+      DATABASE_URL_DIRECT: postgresql://owner:owner_password@localhost:5432/app?sslmode=disable
+      APP_DB_PASSWORD: app_password_for_ci
+      APP_DATABASE_URL: postgresql://app_user:app_password_for_ci@localhost:5432/app?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,5 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run db:migrate
+      - run: npm run db:setup-app-role
       - run: npm test
       - run: npm run build

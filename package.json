@@ -14,7 +14,8 @@
     "test": "vitest run",
     "db:check": "tsx scripts/db-check.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:setup-app-role": "tsx scripts/setup-app-role.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

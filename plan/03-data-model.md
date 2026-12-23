@@ -51,3 +51,16 @@ row-level security (RLS). Application code is the first defence. RLS is the safe
 - **Raw events are kept** so a bug can be fixed and the event replayed.
 - **Retention:** decide how long private feedback text and customer phone numbers are kept. Provide per-tenant deletion.
 - **Status webhooks** can arrive late or out of order. Keep the furthest-along status per message, and handle each update in a batch separately.
+
+## As built (phase 2)
+
+The tables above are in `lib/db/schema.ts` and `drizzle/0000_schema.sql`. Isolation is in `drizzle/0001_security.sql`.
+
+- **Not created yet:** `users`, `memberships` and the Better Auth tables. They arrive with login in phase 7, because Better Auth writes its own schema. `audit_log.actor` is plain text until then.
+- **`app_user`** is created without a password. `npm run db:setup-app-role` gives it one, saves `APP_DATABASE_URL` to `.env` and never prints the password.
+- **Append-only:** `audit_log` and `secret_access_log` grant the application role SELECT and INSERT only.
+- **`tenants`:** a tenant can read and edit its own row. Creating or deleting tenants is an owner-role action, not an application one.
+- **Lookups before the tenant is known** use two `SECURITY DEFINER` functions, the only way past the policies: `resolve_source(public_key)` for webhooks and `resolve_link(token)` for customer links. They rely on the owner being able to read every row (true for Neon's owner role and for a CI superuser).
+- **Still to come:** a claim function for the job tick (phase 5), a lookup by WhatsApp message id for status webhooks (phase 5), and the audited super admin path (phase 7). Each is a narrow `SECURITY DEFINER` function, never the application role with more rights.
+- **Tests:** `tests/isolation.test.ts` runs as `app_user` against a real database. Locally it skips without `APP_DATABASE_URL`; CI sets `REQUIRE_DB=1` and a Postgres service, so a missing database fails the build.
+
