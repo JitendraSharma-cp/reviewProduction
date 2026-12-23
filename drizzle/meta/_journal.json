@@ -22,6 +22,20 @@
       "when": 1798021088227,
       "tag": "0002_intake",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798025402305,
+      "tag": "0003_rate_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798025407427,
+      "tag": "0004_rate_limits_grants",
+      "breakpoints": true
     }
   ]
 }

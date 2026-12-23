@@ -8,6 +8,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -59,6 +60,8 @@ export const tenantSettings = pgTable("tenant_settings", {
   ownerAlertPhone: text("owner_alert_phone"),
   // Nothing is sent for a tenant until this is turned on.
   sendingEnabled: boolean("sending_enabled").notNull().default(false),
+  // The public QR/link form asks one number at most once in this many hours (0 turns the limit off).
+  qrCooldownHours: integer("qr_cooldown_hours").notNull().default(24),
   messageWording: jsonb("message_wording").$type<Record<string, string>>(),
   updatedAt: updatedAt(),
 });
@@ -287,4 +290,18 @@ export const secretAccessLog = pgTable(
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("secret_access_log_tenant_at_idx").on(t.tenantId, t.at)]
+);
+
+/**
+ * Fixed-window counters for rate limits, kept in Postgres because the free hosting has no Redis. Holds only
+ * hashed keys and counts, no business data, so it has no tenant_id and no row-level security.
+ */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("rate_limits_window_idx").on(t.windowStart)]
 );

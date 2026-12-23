@@ -1,10 +1,10 @@
 import "dotenv/config";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createPool } from "../lib/db/client";
-import { newSourceCredentials } from "../lib/intake/credentials";
+import { ensureDefaultSources } from "../lib/intake/sources";
 import { loadEnv } from "../lib/env";
 
-// Creates a tenant with one webhook source, as the table owner (creating tenants is not something the
+// Creates a tenant with its default sources (webhook, quick add, file import, QR form), as the table owner (creating tenants is not something the
 // application role may do).
 //
 //   npm run tenant:create -- --name "CreatPix PMS"                 prints the URL and the secret once
@@ -33,15 +33,19 @@ async function main() {
   const name = option("name");
   if (!name) throw new Error('Give the tenant a name: --name "CreatPix PMS"');
   const pool = createPool(loadEnv().DATABASE_URL_DIRECT, { max: 1 });
-  const { publicKey, secret, secretHash } = newSourceCredentials();
+  let publicKey = "";
+  let secret = "";
   try {
     const client = await pool.connect();
     try {
       await client.query("begin");
       const tenant = (await client.query("insert into tenants (name) values ($1) returning id", [name])).rows[0].id as string;
       await client.query("insert into tenant_settings (tenant_id) values ($1)", [tenant]);
-      await client.query("insert into tenant_sources (tenant_id, type, name, public_key, secret_hash) values ($1, 'webhook', $2, $3, $4)", [tenant, `${name} webhook`, publicKey, secretHash]);
       await client.query("commit");
+      // The webhook, quick add, file import and QR form sources every business gets.
+      const sources = await ensureDefaultSources(pool, tenant);
+      publicKey = sources.webhookKey ?? "";
+      secret = sources.webhookSecret ?? "";
       console.log(`Tenant "${name}" created (${tenant}). Sending is OFF: events are held until you turn it on.`);
     } catch (error) {
       await client.query("rollback");

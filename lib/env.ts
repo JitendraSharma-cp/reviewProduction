@@ -16,6 +16,8 @@ const schema = z.object({
   DATABASE_URL_POOLED: databaseUrl.optional(),
   // The non-owner role the application connects as (created in phase 2).
   APP_DATABASE_URL: databaseUrl.optional(),
+  // Cloudflare Turnstile for the public form. Without the secret, the form refuses to run in production.
+  TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
 });
 
 export type Env = z.infer<typeof schema>;

@@ -99,5 +99,22 @@ See [08-open-questions.md](08-open-questions.md).
 - **Replay:** `replayEvent()` reprocesses a stored event with the current mapping. The dashboard button comes in phase 7.
 - **Field mapping:** `{ "externalId": "ref", "name": "guest.who", "phone": "guest.mobile" }`. Fields left out are found by the usual names, and wrappers such as `data` and `payload` are looked inside.
 - **Trigger rule:** `{}` (paid, delivered, completed and similar, or no label at all), `{"acceptAll":true}`, `{"anyOf":["invoice.paid"]}`, or `{"path":"data.state","anyOf":["Paid"]}`.
-- **Not built yet:** rate limiting per source, a secret rotation screen, and scheduling the send (phase 5). Phase 3 stops at a `scheduled` or `held` request.
+- **Rate limits (phase 4):** wrong secrets are counted per source and address (20 per 10 minutes, then **429** with `Retry-After`), and a source that has proven its secret may send 600 events a minute. Strangers cannot use up a real sender's allowance, because only authenticated requests count towards it.
+- **Not built yet:** a secret rotation screen, and scheduling the send (phase 5). Phase 3 stops at a `scheduled` or `held` request.
 
+## As built (phase 4): the other inputs
+
+Every input ends in the same `ingestEvent()` as the webhook, so the STOP list, the delay and "held until sending is on" apply everywhere.
+Each tenant gets four sources (`npm run tenants:ensure-sources` adds any that are missing; `tenant:create` makes all four).
+
+| Input | Code | How it is protected |
+|---|---|---|
+| **Quick add** (staff, one customer) | `lib/intake/quickadd.ts` | Validated with Zod. A double click, even across a minute boundary, is one request. The caller must already be a signed-in member of the tenant; the screen and route come with login in phase 7. |
+| **CSV / Excel import** | `lib/intake/importer.ts` | At most 5 MB and 5,000 rows; `.xls` refused with a clear message. Read, map columns (suggested from the headers), preview, then import in batches of 200. The row key is the number plus service, invoice id and date, so importing the same file twice finds only duplicates. Rows without a name or a readable number are listed with their line. Screens come in phase 7. |
+| **QR / link form** (`/f/<key>`) | `lib/intake/publicForm.ts`, `captcha.ts` | Anyone can type any number here, so: a hidden honeypot field, a required consent tick (its time is stored with the request), Cloudflare Turnstile, 5 submissions per visitor per 10 minutes, 60 per business per hour, 3 per phone number per day across all businesses, and a per-business cooldown per number (default 24 h, `qr_cooldown_hours`). The visitor always sees the same thank-you, so the form never reveals whether a number was asked recently or is on the STOP list. Body at most 8 KB. |
+| **Google Sheet** | `connectors/google-sheet/` | Apps Script posts to the webhook with the secret in a header. It keeps its own Request ID column so editing a row never sends twice, writes only its own two columns, and holds the URL and secret in Script Properties. Tested in a Node VM with fakes for the Google services. |
+
+- **Turnstile:** with `TURNSTILE_SECRET_KEY` set, every submission must carry a valid token. Without it, **the form refuses to run in production (503)** rather than be open to bots; in development it runs without a check. Add `NEXT_PUBLIC_TURNSTILE_SITE_KEY` for the widget.
+- **Rate limits** live in Postgres (`rate_limits`, atomic upsert, windows from the database clock), because the free tier has no Redis. Visitor addresses are hashed. Rows older than a day are cleaned up now and then, with no scheduled job.
+- **Exports** (phase 7) must neutralise cells that start with `=`, `+`, `-` or `@`, so a customer's name cannot run as a spreadsheet formula.
+- **Not built yet:** the owner screens for quick add and import, a screen to show the form's QR code, and a Sheet connector setup page (phase 7).

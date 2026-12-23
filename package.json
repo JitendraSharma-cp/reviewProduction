@@ -17,18 +17,22 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:setup-app-role": "tsx scripts/setup-app-role.ts",
     "tenant:create": "tsx scripts/create-tenant.ts",
+    "tenants:ensure-sources": "tsx scripts/ensure-sources.ts",
     "fake-pms": "tsx scripts/fake-pms.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
     "next": "^16.5.3",
+    "papaparse": "^5.7.2",
     "pg": "^8.13.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "read-excel-file": "^9.3.32",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/papaparse": "^5.5.3",
     "@types/pg": "^8.11.10",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -42,6 +46,7 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^7.3.8",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "write-excel-file": "^4.1.23"
   }
 }

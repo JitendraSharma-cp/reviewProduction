@@ -1,13 +1,25 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/tenant";
 import { log } from "@/lib/log";
+import { clientKey, hit } from "@/lib/ratelimit";
 import { secretMatches } from "./credentials";
 import type { FieldMapping } from "./fields";
 import { ingestEvent, type IntakeSource } from "./pipeline";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+export interface WebhookLimits {
+  /** Wrong secrets from one address against one source, per ten minutes. Slows down guessing. */
+  badSecretsPer10Min: number;
+  /** Accepted requests per source per minute. A runaway sender cannot flood the database. */
+  perSourcePerMinute: number;
+}
+const DEFAULT_LIMITS: WebhookLimits = { badSecretsPer10Min: 20, perSourcePerMinute: 600 };
+
 const json = (status: number, body: Record<string, unknown>) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+const tooMany = (retryAfter: number) =>
+  Response.json({ ok: false, error: "too many requests" }, { status: 429, headers: { "cache-control": "no-store", "retry-after": String(retryAfter) } });
 
 /**
  * POST /api/w/<key>. Answers:
@@ -16,10 +28,11 @@ const json = (status: number, body: Record<string, unknown>) => Response.json(bo
  *   401  missing or wrong secret
  *   404  no such source (also when it is switched off, so the answer reveals nothing)
  *   413  body too large
+ *   429  too many wrong secrets from one address, or the source sends faster than its limit (Retry-After says when)
  *   422  the event has no usable name or WhatsApp number (it is still stored, for replay)
  *   500  something broke on our side; the sender may retry and the event is picked up again
  */
-export async function handleWebhook(request: Request, key: string, db: Db): Promise<Response> {
+export async function handleWebhook(request: Request, key: string, db: Db, limits: WebhookLimits = DEFAULT_LIMITS): Promise<Response> {
   const requestId = crypto.randomUUID();
   try {
     // Which source is this? Looked up before the tenant is known, through the one allowed function.
@@ -33,7 +46,15 @@ export async function handleWebhook(request: Request, key: string, db: Db): Prom
 
     if (!secretMatches(request, row.secret_hash)) {
       log("warn", "webhook rejected: bad secret", { requestId, tenantId: row.tenant_id, sourceId: row.source_id });
-      return json(401, { ok: false, error: "unauthorized" });
+      const guesses = await hit(db, `wh:bad:${row.source_id}:${clientKey(request)}`, limits.badSecretsPer10Min, 10 * 60);
+      return guesses.allowed ? json(401, { ok: false, error: "unauthorized" }) : tooMany(guesses.retryAfter);
+    }
+
+    // Only requests that proved the secret count here, so strangers cannot use up a real sender's allowance.
+    const rate = await hit(db, `wh:src:${row.source_id}`, limits.perSourcePerMinute, 60);
+    if (!rate.allowed) {
+      log("warn", "webhook rate limited", { requestId, tenantId: row.tenant_id, sourceId: row.source_id });
+      return tooMany(rate.retryAfter);
     }
 
     const declared = Number(request.headers.get("content-length") ?? 0);

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { customers, inboxEvents, reviewRequests, suppressions, tenantSettings } from "@/lib/db/schema";
 import { withTenant, type Db, type TenantTx } from "@/lib/db/tenant";
 import { extractFields, labelsAt, type FieldMapping } from "./fields";
@@ -19,6 +19,8 @@ export interface IntakeSource {
   fieldMapping: FieldMapping;
   triggerRule: unknown;
   defaultCountry: string;
+  /** When above 0, a number that already got a request in this many hours is not asked again. */
+  cooldownHours?: number;
 }
 
 export type IntakeResult =
@@ -115,6 +117,22 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
     const reason = "This customer asked not to be messaged.";
     await finish("held", reason);
     return { outcome: "held", eventId, reason };
+  }
+
+  // Optional cooldown, used by the public form so one number cannot be asked again and again.
+  if ((source.cooldownHours ?? 0) > 0) {
+    const since = new Date(Date.now() - (source.cooldownHours ?? 0) * 3_600_000);
+    const [recent] = await tx
+      .select({ id: reviewRequests.id })
+      .from(reviewRequests)
+      .innerJoin(customers, and(eq(customers.tenantId, reviewRequests.tenantId), eq(customers.id, reviewRequests.customerId)))
+      .where(and(eq(customers.phone, fields.phone), gt(reviewRequests.createdAt, since), or(isNull(reviewRequests.inboxEventId), ne(reviewRequests.inboxEventId, eventId))))
+      .limit(1);
+    if (recent) {
+      const reason = "This number was asked recently.";
+      await finish("ignored", reason);
+      return { outcome: "ignored", eventId, reason };
+    }
   }
 
   const [settings] = await tx.select().from(tenantSettings);
