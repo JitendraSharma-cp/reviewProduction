@@ -45,6 +45,14 @@ const schema = z.object({
   // Default template for the owner's alert about private feedback, when a tenant has none of its own.
   WA_TEMPLATE_OWNER_ALERT: z.string().min(1).optional(),
 
+  // Where server errors are reported (Sentry project DSN). Without it nothing is sent.
+  SENTRY_DSN: z.string().refine((v) => URL.canParse(v) && /^https?:$/.test(new URL(v).protocol), "must be a Sentry DSN URL").optional(),
+  // Encrypts database backups. Optional: if unset, a key is derived from MASTER_KEY.
+  BACKUP_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64 encoded (openssl rand -base64 32)")
+    .optional(),
+
   // Summarises private feedback for the owner. Without a key the rule-based summary is used.
   GEMINI_API_KEY: z.string().min(1).optional(),
   GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "a model name").default("gemini-3.1-flash-lite"),

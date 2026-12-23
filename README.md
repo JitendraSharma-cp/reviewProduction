@@ -30,6 +30,12 @@ npm run dev                 # http://localhost:3000, health check at /api/health
 | `npm run tenant:settings -- --tenant <id> [--place-id ...] [--owner-phone ...] [--delay-minutes N]` | Sets the Google Place ID, the owner's alert number and the send delay |
 | `npm run fake-pms [-- --base URL --phone N]` | Sends sample events to the webhook and checks the answers |
 
+## Operating it
+
+`plan/12-operations.md` has the setup guides (Meta templates and webhook, cron-job.org, Turnstile, Vercel variables), monitoring,
+and the launch checklist. Backups: `npm run backup` (encrypted file in `backups/`) and `npm run backup -- --drill <file>` (restores
+into a scratch schema and checks every table's row count).
+
 ## Logging in
 
 1. `npm run db:setup-admin-role`, then add `BETTER_AUTH_SECRET` and `APP_BASE_URL` to `.env`.

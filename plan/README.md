@@ -4,7 +4,7 @@ Plan for turning the CreatPix demo (`projectGoogleReview`) into a production, mu
 First tenant: **pms.creatpix.com**. More clients follow: restaurants, salons and similar businesses,
 each with their own CRM, dashboard, Google Sheet, Excel file, or nothing at all.
 
-Status: **plan, not yet built.** Rewritten 2026-12-22 after four research passes (job engines, WhatsApp at scale,
+Status: **phases 1 to 8 built** on the free stack (see each file's "As built" notes and `12-operations.md`; real sends, Meta and the live PMS are not yet exercised). Originally a plan. Rewritten 2026-12-22 after four research passes (job engines, WhatsApp at scale,
 multi-tenant architecture, hosting and database). The first version of this plan (2026-12-18) assumed AWS, EC2 and
 pg-boss from day one. That is replaced by the staged approach below.
 
@@ -39,6 +39,8 @@ QR form, polling) becomes the same internal event, so the rest of the system doe
 | [09-market-research.md](09-market-research.md) | Competitor and integration research (2026-12-18) |
 | [10-upgrade-path.md](10-upgrade-path.md) | What to upgrade, when, and what changes |
 | [11-research-2026-12-22.md](11-research-2026-12-22.md) | Notes and sources from the four architecture research passes |
+| [12-operations.md](12-operations.md) | Environment variables, Meta and cron setup, monitoring, backups and the restore drill, launch checklist |
+| [13-data-agreement.md](13-data-agreement.md) | Draft points for the client data agreement (lawyer to review) |
 
 ## How to read the evidence
 
