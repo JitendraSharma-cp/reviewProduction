@@ -86,3 +86,10 @@ mode may be acceptable, to be confirmed.
 | Overbuilding for imaginary clients | Keep v1 to the PMS plus the listed connectors. Refine with client #2. |
 | Competitors | Reelo, Oyelo, Phorest and others offer similar flows. Differentiators: policy-safe equal buttons, AI-summarised private path, agency and B2B focus. |
 | Backups untested | Monthly restore drill into a scratch database |
+
+## Gemini free tier (added in phase 6)
+
+Private feedback can contain personal details. Google's free Gemini tier may allow submitted content to be used to improve its
+products (check the current terms; this was not verified). Before real customers' text goes through a free key, either use a paid
+key (whose terms exclude training) or leave `GEMINI_API_KEY` empty so the rule-based summary is used. Phone numbers and email
+addresses are removed from the note before it is sent, but names and free text can remain.

@@ -20,6 +20,7 @@
     "tenants:ensure-sources": "tsx scripts/ensure-sources.ts",
     "tenant:whatsapp": "tsx scripts/set-whatsapp.ts",
     "tenant:sending": "tsx scripts/set-sending.ts",
+    "tenant:settings": "tsx scripts/set-settings.ts",
     "fake-pms": "tsx scripts/fake-pms.ts"
   },
   "dependencies": {

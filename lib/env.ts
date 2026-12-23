@@ -36,6 +36,13 @@ const schema = z.object({
   // Meta's webhook: the app secret signs every POST, the verify token answers the one-time GET challenge.
   WHATSAPP_APP_SECRET: z.string().min(1).optional(),
   WHATSAPP_VERIFY_TOKEN: z.string().min(1).optional(),
+  // Default template for the owner's alert about private feedback, when a tenant has none of its own.
+  WA_TEMPLATE_OWNER_ALERT: z.string().min(1).optional(),
+
+  // Summarises private feedback for the owner. Without a key the rule-based summary is used.
+  GEMINI_API_KEY: z.string().min(1).optional(),
+  GEMINI_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "a model name").default("gemini-3.1-flash-lite"),
+  GEMINI_FALLBACK_MODEL: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "a model name").default("gemini-flash-lite-latest"),
 });
 
 export type Env = z.infer<typeof schema>;

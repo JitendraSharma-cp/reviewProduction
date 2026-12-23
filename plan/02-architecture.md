@@ -169,3 +169,36 @@ The audit line carries no phone number.
 
 **Not built yet:** an automatic reply to STOP (the customer is covered, but not told); a manual "resend" for `unknown` sends and a failed-jobs view (dashboard, phase 7);
 the pg-boss adapter (Stage 1); the `/r` and `/p` pages the template buttons point to (phase 6).
+
+## As built (phase 6): the two buttons and the owner alert
+
+The message has two URL buttons. Both carry the request's `link_token` (128 random bits, the only thing that links a visit to a
+business and a customer). The token is shape-checked before it touches the database, then resolved through `resolve_link`.
+
+- `/r/<token>` (the Google review button): a route, not a page. It redirects to
+  `https://search.google.com/local/writereview?placeid=<id>` using the business's Place ID, validated as `[A-Za-z0-9_-]{10,200}`.
+  It records a `link_events` row and moves `sent` to `link_opened` (never down from `escalated`), but only for human opens:
+  known preview bots and HEAD requests are sent on uncounted, and a visitor is capped at 60 counted opens an hour. A failure to record
+  never stops the redirect. It never asks or gates anything: every customer can reach Google. A missing Place ID gives a plain
+  503 page; an unknown, malformed or paused-business token gives 404. Google does not say whether a review was then written, so
+  "opened" is the most we claim.
+- `/p/<token>` (the private feedback button): a server-rendered form that works without JavaScript. Topics are checkboxes from a
+  fixed list (`DEFAULT_CHIPS`), plus an optional note of at most 500 characters, plus a hidden honeypot. It posts to
+  `/api/p/<token>`, which accepts form or JSON bodies up to 8 KB.
+- `submitPrivateFeedback` (`lib/escalation.ts`): per-visitor limit (10 per 10 minutes) and per-link limit (8 a day); the request
+  must be `sent`, `link_opened` or `escalated`; at least one valid topic or a note is needed. The request row is locked, so
+  several submissions at once make one `escalations` row, one status change and one job. A filled honeypot gets a normal-looking
+  success and stores nothing. The customer sees "thank you" at once; nothing slow runs in this request.
+- `escalation_alert` job: first the summary, then the alert.
+  - The summary comes from Gemini through the `Analyzer` interface (`lib/ai/`), tried on the primary and then the fallback model,
+    with the rule-based version as the floor. The note is wrapped in `<customer_note>` tags and treated as data, phone numbers and email
+    addresses are removed before it leaves, the customer's own number is never sent, and only strict, length-checked JSON is accepted.
+    The answer is shown only to the owner and never as HTML. A missing key, a timeout, a bad answer or an HTTP error all fall back.
+  - The alert is a WhatsApp template (`tenant_whatsapp.alert_template`, or `WA_TEMPLATE_OWNER_ALERT`) to the business's
+    `owner_alert_phone`, with no buttons and body parameters: customer, service, urgency, summary, suggested reply. It uses the same
+    `claimSend` guard as the review message (`lib/whatsapp/outbox.ts`, key `alert:<escalation id>:<attempt>`): never sent twice, an
+    unclear outcome is recorded `unknown` and not resent, temporary failures retry with backoff, permanent ones end as `failed`.
+    `escalations.owner_alert_status` shows `sent`, `failed`, `unknown` or `not_configured`. The feedback is saved in every case.
+- Because owner alerts are business-initiated messages, they need an approved template, like the review message. Template
+  setup for Meta: two URL buttons `https://<host>/r/{{1}}` and `https://<host>/p/{{1}}` for the customer template; no buttons for the owner alert.
+- Not built yet: the dashboard views of escalations, the resend control for `unknown` sends, a Turnstile check on `/p`.

@@ -5,7 +5,7 @@ import { loadEnv } from "../lib/env";
 
 // Sets how a tenant sends WhatsApp messages. Run as the table owner.
 //
-//   npm run tenant:whatsapp -- --tenant <id> --mode shared [--template NAME]
+//   npm run tenant:whatsapp -- --tenant <id> --mode shared [--template NAME] [--alert-template NAME]
 //       Use CreatPix's own number (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN in .env).
 //
 //   TENANT_WA_TOKEN=... npm run tenant:whatsapp -- --tenant <id> --mode own --phone-number-id 123 --template NAME
@@ -25,6 +25,7 @@ async function main() {
   const mode = option("mode");
   if (!tenantId || !["shared", "own", "disabled"].includes(mode ?? "")) throw new Error("Usage: --tenant <id> --mode shared|own|disabled [--template NAME] [--phone-number-id N]");
   const template = option("template") ?? null;
+  const alertTemplate = option("alert-template") ?? null;
   const phoneNumberId = option("phone-number-id") ?? null;
   if (phoneNumberId && !/^\d+$/.test(phoneNumberId)) throw new Error("--phone-number-id must be numeric");
 
@@ -40,11 +41,11 @@ async function main() {
     const exists = await pool.query("select 1 from tenants where id = $1", [tenantId]);
     if (exists.rowCount === 0) throw new Error("No such tenant.");
     await pool.query(
-      `insert into tenant_whatsapp (tenant_id, sender_mode, client_template, phone_number_id, access_token_enc, key_version)
-       values ($1, $2, $3, $4, $5, $6)
+      `insert into tenant_whatsapp (tenant_id, sender_mode, client_template, phone_number_id, access_token_enc, key_version, alert_template)
+       values ($1, $2, $3, $4, $5, $6, $7)
        on conflict (tenant_id) do update set sender_mode = excluded.sender_mode, client_template = excluded.client_template,
-         phone_number_id = excluded.phone_number_id, access_token_enc = excluded.access_token_enc, key_version = excluded.key_version, updated_at = now()`,
-      [tenantId, mode, template, mode === "own" ? phoneNumberId : null, tokenEnc, CURRENT_KEY_VERSION]
+         phone_number_id = excluded.phone_number_id, access_token_enc = excluded.access_token_enc, key_version = excluded.key_version, alert_template = coalesce(excluded.alert_template, tenant_whatsapp.alert_template), updated_at = now()`,
+      [tenantId, mode, template, mode === "own" ? phoneNumberId : null, tokenEnc, CURRENT_KEY_VERSION, alertTemplate]
     );
     console.log(`WhatsApp for tenant ${tenantId}: mode ${mode}${template ? `, template ${template}` : ""}${tokenEnc ? ", token stored encrypted" : ""}.`);
   } finally {

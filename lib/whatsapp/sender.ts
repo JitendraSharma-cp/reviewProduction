@@ -1,12 +1,12 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import { audit } from "@/lib/audit";
 import { customers, messageSends, reviewRequests, suppressions, tenants, tenantSettings, tenantWhatsapp } from "@/lib/db/schema";
 import { withTenant, type Db, type TenantTx } from "@/lib/db/tenant";
-import { sendKeyFor } from "@/lib/jobs/names";
 import { MAX_ATTEMPTS, type ClaimedJob, type JobOutcome } from "@/lib/jobs/tick";
 import { log } from "@/lib/log";
 import type { WhatsAppClient } from "./client";
 import { resolveSender, type Sender } from "./credentials";
+import { claimSend } from "./outbox";
 
 /**
  * The send job: one WhatsApp message for one review request, never twice.
@@ -23,9 +23,6 @@ import { resolveSender, type Sender } from "./credentials";
 export interface SenderDeps {
   client: WhatsAppClient;
 }
-
-/** A "queued" row younger than this may still belong to a worker that is mid-call. */
-const IN_FLIGHT_SECONDS = 180;
 
 type Prepared =
   | { stop: JobOutcome }
@@ -97,34 +94,34 @@ async function prepare(tx: TenantTx, job: ClaimedJob, requestId: string): Promis
     return { stop: { kind: "done" } };
   }
 
-  const earlier = await tx.select().from(messageSends).where(eq(messageSends.requestId, requestId));
-  if (earlier.some((m) => ["sent", "delivered", "read"].includes(m.status))) {
+  const [whatsapp] = await tx.select().from(tenantWhatsapp);
+  const resolved = await resolveSender(tx, tenantId, whatsapp, "system:sender");
+  if (!resolved.ok) {
+    // Not set up, but an earlier send may already have gone out: say so rather than hold a request that was sent.
+    const done = await tx
+      .select({ id: messageSends.id })
+      .from(messageSends)
+      .where(and(eq(messageSends.requestId, requestId), like(messageSends.sendKey, `req:${requestId}:%`), inArray(messageSends.status, ["sent", "delivered", "read"])));
+    if (done.length) {
+      await tx.update(reviewRequests).set({ status: "sent" }).where(eq(reviewRequests.id, requestId));
+      return { stop: { kind: "done" } };
+    }
+    return hold(resolved.reason);
+  }
+
+  const claim = await claimSend(tx, { tenantId, requestId, prefix: `req:${requestId}:`, template: resolved.sender.template });
+  if (claim.kind === "already_sent") {
     await tx.update(reviewRequests).set({ status: "sent" }).where(eq(reviewRequests.id, requestId));
     return { stop: { kind: "done" } };
   }
-  const pending = earlier.filter((m) => m.status === "queued" || m.status === "unknown");
-  if (pending.length) {
-    const fresh = pending.some((m) => m.status === "queued" && Date.now() - m.createdAt.getTime() < IN_FLIGHT_SECONDS * 1000);
-    // Another worker may be in the middle of the call. Look again shortly, without sending.
-    if (fresh) return { stop: { kind: "retry", error: "A send is already in progress.", delaySeconds: 60 } };
-    await tx.update(messageSends).set({ status: "unknown", updatedAt: new Date() }).where(and(eq(messageSends.requestId, requestId), inArray(messageSends.status, ["queued"])));
+  // Another worker may be in the middle of the call. Look again shortly, without sending.
+  if (claim.kind === "in_flight") return { stop: { kind: "retry", error: "A send is already in progress.", delaySeconds: 60 } };
+  if (claim.kind === "unknown") {
     await tx.update(reviewRequests).set({ status: "failed" }).where(eq(reviewRequests.id, requestId));
     await audit(tx, tenantId, "system:sender", "send.unknown", "review_request", requestId, { reason: "An earlier send never reported back. Not sent again; check WhatsApp before resending." });
     return { stop: { kind: "done" } };
   }
-
-  const [whatsapp] = await tx.select().from(tenantWhatsapp);
-  const resolved = await resolveSender(tx, tenantId, whatsapp, "system:sender");
-  if (!resolved.ok) return hold(resolved.reason);
-
-  const attempt = earlier.length + 1;
-  const [row] = await tx
-    .insert(messageSends)
-    .values({ tenantId, requestId, sendKey: sendKeyFor(requestId, attempt), template: resolved.sender.template, status: "queued" })
-    .onConflictDoNothing({ target: [messageSends.tenantId, messageSends.sendKey] })
-    .returning({ id: messageSends.id });
-  // Someone else wrote this attempt first. Do not send; the next run will sort it out.
-  if (!row) return { stop: { kind: "retry", error: "Another worker is sending this.", delaySeconds: 60 } };
+  const row = { id: claim.sendId };
 
   return {
     send: {

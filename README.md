@@ -25,6 +25,7 @@ npm run dev                 # http://localhost:3000, health check at /api/health
 | `npm run tenants:ensure-sources [-- --tenant <id>]` | Adds any default source a tenant is missing |
 | `npm run tenant:whatsapp -- --tenant <id> --mode shared\|own\|disabled ...` | Sets how a tenant sends (own-number tokens come from `TENANT_WA_TOKEN`, are encrypted, never shown) |
 | `npm run tenant:sending -- --tenant <id> --on [--release]` | Turns sending on (and releases held requests) or `--off` |
+| `npm run tenant:settings -- --tenant <id> [--place-id ...] [--owner-phone ...] [--delay-minutes N]` | Sets the Google Place ID, the owner's alert number and the send delay |
 | `npm run fake-pms [-- --base URL --phone N]` | Sends sample events to the webhook and checks the answers |
 
 The app never connects as the table owner: Neon's owner role bypasses row-level security. See `plan/03-data-model.md`.

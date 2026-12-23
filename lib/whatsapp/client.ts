@@ -62,7 +62,7 @@ export function createMetaClient(options: { version?: string; fetchImpl?: typeof
         name: message.template,
         language: { code: language },
         components: [
-          { type: "body", parameters: message.bodyParams.map((text) => ({ type: "text", text: templateParam(text) })) },
+          { type: "body", parameters: message.bodyParams.map((text) => ({ type: "text", text: templateParam(text, 400) })) },
           ...message.buttonParams.map((value, index) => ({
             type: "button",
             sub_type: "url",
