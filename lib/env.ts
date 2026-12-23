@@ -18,6 +18,24 @@ const schema = z.object({
   APP_DATABASE_URL: databaseUrl.optional(),
   // Cloudflare Turnstile for the public form. Without the secret, the form refuses to run in production.
   TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
+
+  // Encrypts each tenant's WhatsApp token at rest: 32 random bytes, base64. Needed only for tenants with their own number.
+  MASTER_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64 encoded (openssl rand -base64 32)")
+    .optional(),
+  // The secret the job tick endpoint expects in x-tick-secret. Without it the endpoint refuses every call.
+  TICK_SECRET: z.string().min(16).optional(),
+
+  // CreatPix's own WhatsApp number, used by tenants whose sender mode is "shared".
+  WHATSAPP_PHONE_NUMBER_ID: z.string().regex(/^\d+$/, "must be numeric").optional(),
+  WHATSAPP_ACCESS_TOKEN: z.string().min(1).optional(),
+  WHATSAPP_API_VERSION: z.string().regex(/^v\d+\.\d+$/, "looks like v25.0").default("v25.0"),
+  // Default message template when a tenant has none of its own.
+  WA_TEMPLATE_CLIENT_BUTTONS: z.string().min(1).optional(),
+  // Meta's webhook: the app secret signs every POST, the verify token answers the one-time GET challenge.
+  WHATSAPP_APP_SECRET: z.string().min(1).optional(),
+  WHATSAPP_VERIFY_TOKEN: z.string().min(1).optional(),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -29,4 +47,18 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment: ${problems}`);
   }
   return result.data;
+}
+
+/**
+ * Reads and checks only the named settings. A module that needs one or two of them (the encryption key, the tick secret)
+ * should not have to fail because an unrelated one, like the database URL, is missing.
+ */
+export function loadOnly<K extends keyof Env>(keys: K[], source: Record<string, string | undefined> = process.env): Pick<Env, K> {
+  const mask = Object.fromEntries(keys.map((key) => [key, true])) as { [P in K]: true };
+  const result = schema.pick(mask as never).safeParse(source);
+  if (!result.success) {
+    const problems = result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
+    throw new Error(`Invalid environment: ${problems}`);
+  }
+  return result.data as Pick<Env, K>;
 }

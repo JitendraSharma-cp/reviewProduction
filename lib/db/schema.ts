@@ -305,3 +305,13 @@ export const rateLimits = pgTable(
   },
   (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("rate_limits_window_idx").on(t.windowStart)]
 );
+
+/**
+ * A few platform-wide facts, such as when the job tick last ran. Not business data, so no tenant_id and no
+ * row-level security.
+ */
+export const systemState = pgTable("system_state", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: updatedAt(),
+});

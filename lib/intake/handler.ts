@@ -13,6 +13,9 @@ export interface WebhookLimits {
   badSecretsPer10Min: number;
   /** Accepted requests per source per minute. A runaway sender cannot flood the database. */
   perSourcePerMinute: number;
+  /** Window lengths in seconds. Only tests change these (a long window cannot roll over in the middle of a slow test). */
+  badSecretWindow?: number;
+  sourceWindow?: number;
 }
 const DEFAULT_LIMITS: WebhookLimits = { badSecretsPer10Min: 20, perSourcePerMinute: 600 };
 
@@ -46,12 +49,12 @@ export async function handleWebhook(request: Request, key: string, db: Db, limit
 
     if (!secretMatches(request, row.secret_hash)) {
       log("warn", "webhook rejected: bad secret", { requestId, tenantId: row.tenant_id, sourceId: row.source_id });
-      const guesses = await hit(db, `wh:bad:${row.source_id}:${clientKey(request)}`, limits.badSecretsPer10Min, 10 * 60);
+      const guesses = await hit(db, `wh:bad:${row.source_id}:${clientKey(request)}`, limits.badSecretsPer10Min, limits.badSecretWindow ?? 10 * 60);
       return guesses.allowed ? json(401, { ok: false, error: "unauthorized" }) : tooMany(guesses.retryAfter);
     }
 
     // Only requests that proved the secret count here, so strangers cannot use up a real sender's allowance.
-    const rate = await hit(db, `wh:src:${row.source_id}`, limits.perSourcePerMinute, 60);
+    const rate = await hit(db, `wh:src:${row.source_id}`, limits.perSourcePerMinute, limits.sourceWindow ?? 60);
     if (!rate.allowed) {
       log("warn", "webhook rate limited", { requestId, tenantId: row.tenant_id, sourceId: row.source_id });
       return tooMany(rate.retryAfter);

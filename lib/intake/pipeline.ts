@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { and, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { customers, inboxEvents, reviewRequests, suppressions, tenantSettings } from "@/lib/db/schema";
 import { withTenant, type Db, type TenantTx } from "@/lib/db/tenant";
+import { postgresQueue } from "@/lib/jobs/queue";
+import { SEND_JOB, sendJobKey } from "@/lib/jobs/names";
 import { extractFields, labelsAt, type FieldMapping } from "./fields";
 import { parseTriggerRule, triggerMatches } from "./trigger";
 
@@ -138,6 +140,7 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
   const [settings] = await tx.select().from(tenantSettings);
   const sendingEnabled = settings?.sendingEnabled ?? false;
   const delayMinutes = settings?.sendDelayMinutes ?? 120;
+  const runAt = new Date(Date.now() + delayMinutes * 60_000);
 
   const [customer] = await tx
     .insert(customers)
@@ -155,7 +158,7 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
       serviceLabel: fields.service || null,
       // Held until the tenant turns sending on, so nothing goes out by accident.
       status: sendingEnabled ? "scheduled" : "held",
-      runAt: new Date(Date.now() + delayMinutes * 60_000),
+      runAt,
       linkToken: linkToken(),
     })
     .onConflictDoNothing({ target: [reviewRequests.tenantId, reviewRequests.inboxEventId] })
@@ -164,6 +167,12 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
   const [request] = created.length
     ? created
     : await tx.select({ id: reviewRequests.id }).from(reviewRequests).where(eq(reviewRequests.inboxEventId, eventId));
+
+  // The send job is written in the same transaction as the request: the request exists if and only if its job does.
+  // Scheduling the same key again changes nothing, so a retried event cannot queue a second send.
+  if (created.length && sendingEnabled) {
+    await postgresQueue.schedule(tx, { key: sendJobKey(request.id), tenantId: source.tenantId, type: SEND_JOB, runAt, payload: { requestId: request.id } });
+  }
 
   await finish("processed");
   return { outcome: "accepted", eventId, requestId: request.id, held: !sendingEnabled };

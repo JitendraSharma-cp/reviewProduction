@@ -18,6 +18,8 @@
     "db:setup-app-role": "tsx scripts/setup-app-role.ts",
     "tenant:create": "tsx scripts/create-tenant.ts",
     "tenants:ensure-sources": "tsx scripts/ensure-sources.ts",
+    "tenant:whatsapp": "tsx scripts/set-whatsapp.ts",
+    "tenant:sending": "tsx scripts/set-sending.ts",
     "fake-pms": "tsx scripts/fake-pms.ts"
   },
   "dependencies": {

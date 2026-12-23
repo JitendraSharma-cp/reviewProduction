@@ -35,6 +35,8 @@ export interface FormDeps {
   visitor: string;
   captcha: "on" | "off" | "unavailable";
   verifyCaptcha: (token: string | undefined) => Promise<boolean>;
+  /** Length of the per-visitor window in seconds (default 10 minutes). Only tests change it. */
+  visitorWindowSeconds?: number;
 }
 
 export interface FormSource {
@@ -61,7 +63,7 @@ export async function submitPublicForm(db: Db, key: string, input: FormInput, de
   // Bots fill every field. Pretend it worked, store nothing.
   if (input.website && input.website.trim() !== "") return { ok: true };
 
-  const perVisitor = await hit(db, `form:visitor:${deps.visitor}`, 5, 10 * 60);
+  const perVisitor = await hit(db, `form:visitor:${deps.visitor}`, 5, deps.visitorWindowSeconds ?? 10 * 60);
   if (!perVisitor.allowed) return { ok: false, status: 429, message: "Too many tries. Please wait a few minutes.", retryAfter: perVisitor.retryAfter };
   const perBusiness = await hit(db, `form:tenant:${form.tenantId}`, 60, 60 * 60);
   if (!perBusiness.allowed) return { ok: false, status: 429, message: "Too many submissions right now. Please try again later.", retryAfter: perBusiness.retryAfter };

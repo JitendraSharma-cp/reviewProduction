@@ -126,3 +126,46 @@ feedback-platform/
   tests/                isolation tests, intake tests, job tests
   plan/                 these documents
 ```
+
+## As built (phase 5): jobs and sending
+
+Code in `lib/jobs/`, `lib/whatsapp/`, `lib/crypto/`, `lib/requests.ts`; routes `POST /api/jobs/tick`, `GET /api/health/ticks`,
+`/api/whatsapp/webhook`; tests `jobs`, `sending`, `whatsapp-webhook`, `whatsapp-client`, `crypto`, `routes`.
+
+**The path of one message.** Intake writes the request and its `send_request` job **in the same transaction** (`postgresQueue.schedule(tx, ...)`,
+unique per tenant and key, so a retried event cannot queue twice). When it is due, the tick claims it and `sendRequestJob` runs:
+
+1. *One transaction:* lock the request; stop if it is no longer `scheduled`; hold it if the tenant is paused, sending is off, or WhatsApp is not set up;
+   cancel it if the customer is on the STOP list; look at earlier sends; write `message_sends` (`queued`, key `req:<id>:<attempt>`, unique).
+2. *No transaction:* call WhatsApp.
+3. *Second transaction:* record `sent` + Meta's id, or `failed`, or `unknown`.
+
+**Never twice.** A request already sent is skipped. An earlier `queued` row that never reported back is **not** sent again: it becomes `unknown`, the request
+`failed`, and an audit line says so (a person checks WhatsApp and resends by hand). A timeout or dropped connection is `unknown`, not `failed`, because the message may have gone.
+Only a definite refusal (or a request that never left, e.g. DNS) is retried, as a new attempt with a new key, up to five attempts with 2, 4, 8, 16 minutes between them.
+
+**The tick** (`runTick`): `claim_due_jobs(limit, lease)` takes due jobs with `FOR UPDATE SKIP LOCKED` and leases them for 2 minutes; a lease that runs out
+(a crashed tick) makes the job claimable again, and `attempts` counts every claim. Batch of 5, stops starting jobs after 20 seconds and hands the rest back
+without using an attempt. Jobs of a paused tenant are not claimed. Each handler runs as its own tenant (`withTenant`).
+It records `system_state.last_tick`, and `GET /api/health/ticks` answers 503 when that is older than 10 minutes (point a free uptime monitor at it).
+
+**Three triggers**, all safe together: cron-job.org every minute, the `tick.yml` GitHub workflow every 5 minutes (needs repo secrets `TICK_URL`, `TICK_SECRET`),
+and a short opportunistic tick after each accepted webhook (at most once per 30 seconds). The endpoint needs `x-tick-secret` (or a bearer token) equal to `TICK_SECRET`; with no secret set it refuses everything.
+cron-job.org settings: URL `https://<host>/api/jobs/tick`, method POST, header `x-tick-secret`, every minute, timeout 30 s. The answer is `{"ok":true,"n":N}`.
+
+**Who sends.** `tenant_whatsapp.sender_mode`: `shared` uses CreatPix's number from `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` with the tenant's template or `WA_TEMPLATE_CLIENT_BUTTONS`;
+`own` uses the tenant's number, with its token encrypted (AES-256-GCM, per-tenant key derived from `MASTER_KEY` with HKDF, tenant and field bound as associated data, `key_version` for rotation)
+and every decryption written to `secret_access_log`; `disabled` holds requests. Set it with `npm run tenant:whatsapp`; turn sending on with `npm run tenant:sending -- --tenant <id> --on --release`.
+The template has the body `{{1}}` name, `{{2}}` service (or the business name) and two URL buttons whose `{{1}}` is the request's link token (`/r/{{1}}`, `/p/{{1}}`).
+
+**Meta's webhook** (`/api/whatsapp/webhook`, register it in Meta's dashboard with `WHATSAPP_VERIFY_TOKEN`): every POST must carry a valid `X-Hub-Signature-256` made with `WHATSAPP_APP_SECRET`,
+and with no secret configured it refuses everything. Statuses only move forward (`sent`, `delivered`, `read`); a late `failed` never undoes `delivered`; `failed` marks the request failed.
+The category Meta reports (`pricing.category`) is stored on the message and on `tenant_whatsapp`; **a change writes an audit entry**, because the category sets the price.
+A customer who writes **STOP** (or unsubscribe, opt out, quit, "do not message") is added to the STOP list of **every** business that has them, and what is waiting is cancelled.
+The audit line carries no phone number.
+
+**Narrow database functions** (all `SECURITY DEFINER`, executable by `app_user` only, never public): `claim_due_jobs`, `resolve_message`, `resolve_phone`, next to `resolve_source` and `resolve_link`.
+`claim_due_jobs` deliberately sees every tenant's due jobs, because the tick is platform-wide; it returns only job metadata, and every handler then works inside one tenant.
+
+**Not built yet:** an automatic reply to STOP (the customer is covered, but not told); a manual "resend" for `unknown` sends and a failed-jobs view (dashboard, phase 7);
+the pg-boss adapter (Stage 1); the `/r` and `/p` pages the template buttons point to (phase 6).

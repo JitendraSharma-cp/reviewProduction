@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPool } from "@/lib/db/client";
 import { createAppDb, type Db } from "@/lib/db/tenant";
-import { handleWebhook } from "@/lib/intake/handler";
+import { handleWebhook, type WebhookLimits } from "@/lib/intake/handler";
 import { buildItems, importRows } from "@/lib/intake/importer";
 import { findFormSource, submitPublicForm, type FormDeps, type FormInput } from "@/lib/intake/publicForm";
 import { quickAdd } from "@/lib/intake/quickadd";
@@ -50,7 +50,7 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
   const visitor = () => `v-${stamp}-${++counter}`;
   const phoneNo = () => `9198${String(Date.now() % 1_000_000).padStart(6, "0")}${String(++counter % 100).padStart(2, "0")}`.slice(0, 12);
 
-  const deps = (over: Partial<FormDeps> = {}): FormDeps => ({ visitor: visitor(), captcha: "off", verifyCaptcha: async () => true, ...over });
+  const deps = (over: Partial<FormDeps> = {}): FormDeps => ({ visitor: visitor(), captcha: "off", verifyCaptcha: async () => true, visitorWindowSeconds: 86_400, ...over });
   const input = (over: Partial<FormInput> = {}): FormInput => ({ name: "Asha Shah", phone: phoneNo(), consent: true, ...over });
 
   beforeAll(async () => {
@@ -76,22 +76,23 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
       const key = `rl-${stamp}-a`;
       rateKeys.push(key);
       const results = [];
-      for (let i = 0; i < 4; i++) results.push(await hit(db, key, 3, 60));
+      // A long window: the counter is a fixed window, so a short one could roll over between two slow calls to Neon.
+      for (let i = 0; i < 4; i++) results.push(await hit(db, key, 3, 86_400));
       expect(results.map((r) => r.allowed)).toEqual([true, true, true, false]);
       expect(results[3].count).toBe(4);
       expect(results[3].retryAfter).toBeGreaterThanOrEqual(1);
-      expect(results[3].retryAfter).toBeLessThanOrEqual(60);
+      expect(results[3].retryAfter).toBeLessThanOrEqual(86_400);
     });
 
     it("counts concurrent hits exactly: nobody slips under the limit", async () => {
       const key = `rl-${stamp}-b`;
-      const results = await Promise.all(Array.from({ length: 12 }, () => hit(db, key, 5, 60)));
+      const results = await Promise.all(Array.from({ length: 12 }, () => hit(db, key, 5, 86_400)));
       expect(results.filter((r) => r.allowed)).toHaveLength(5);
     });
 
     it("keeps separate counts for separate keys", async () => {
-      await hit(db, `rl-${stamp}-c`, 1, 60);
-      expect((await hit(db, `rl-${stamp}-d`, 1, 60)).allowed).toBe(true);
+      await hit(db, `rl-${stamp}-c`, 1, 86_400);
+      expect((await hit(db, `rl-${stamp}-d`, 1, 86_400)).allowed).toBe(true);
     });
 
     it("hashes the visitor address", () => {
@@ -305,7 +306,7 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
   });
 
   describe("webhook rate limits", () => {
-    const send = (t: Seeded, secret: string, id: string, ip: string, limits?: { badSecretsPer10Min: number; perSourcePerMinute: number }) =>
+    const send = (t: Seeded, secret: string, id: string, ip: string, limits?: WebhookLimits) =>
       handleWebhook(
         new Request(`http://localhost/api/w/${t.webhookKey}`, {
           method: "POST",
@@ -319,7 +320,7 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
 
     it("slows down guessing: after too many wrong secrets from one address, it answers 429", async () => {
       const t = await seed("wh-guess");
-      const limits = { badSecretsPer10Min: 3, perSourcePerMinute: 100 };
+      const limits = { badSecretsPer10Min: 3, perSourcePerMinute: 100, badSecretWindow: 86_400, sourceWindow: 86_400 };
       const ip = `198.51.100.${(Date.now() % 200) + 1}-${stamp}`;
       const codes = [];
       for (let i = 0; i < 5; i++) codes.push((await send(t, "wrong", `G-${i}`, ip, limits)).status);
@@ -330,14 +331,14 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
 
     it("keeps guessers from different addresses apart", async () => {
       const t = await seed("wh-apart");
-      const limits = { badSecretsPer10Min: 1, perSourcePerMinute: 100 };
+      const limits = { badSecretsPer10Min: 1, perSourcePerMinute: 100, badSecretWindow: 86_400, sourceWindow: 86_400 };
       expect((await send(t, "wrong", "A-1", `ip-a-${stamp}`, limits)).status).toBe(401);
       expect((await send(t, "wrong", "A-2", `ip-b-${stamp}`, limits)).status).toBe(401);
     });
 
     it("refuses a source that sends faster than its limit, and the refused events are not stored", async () => {
       const t = await seed("wh-flood");
-      const limits = { badSecretsPer10Min: 20, perSourcePerMinute: 3 };
+      const limits = { badSecretsPer10Min: 20, perSourcePerMinute: 3, badSecretWindow: 86_400, sourceWindow: 86_400 };
       const ip = `ip-flood-${stamp}`;
       const codes = [];
       for (let i = 0; i < 5; i++) codes.push((await send(t, t.webhookSecret, `F-${i}`, ip, limits)).status);
@@ -347,7 +348,7 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
 
     it("does not let strangers use up a real sender's allowance", async () => {
       const t = await seed("wh-fair");
-      const limits = { badSecretsPer10Min: 100, perSourcePerMinute: 2 };
+      const limits = { badSecretsPer10Min: 100, perSourcePerMinute: 2, badSecretWindow: 86_400, sourceWindow: 86_400 };
       for (let i = 0; i < 10; i++) await send(t, "wrong", `S-${i}`, `ip-s-${stamp}-${i}`, limits);
       expect((await send(t, t.webhookSecret, "REAL-1", `ip-real-${stamp}`, limits)).status).toBe(200);
     });

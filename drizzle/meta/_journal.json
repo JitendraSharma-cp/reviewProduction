@@ -36,6 +36,20 @@
       "when": 1798025407427,
       "tag": "0004_rate_limits_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798028917437,
+      "tag": "0005_system_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798028920600,
+      "tag": "0006_jobs_and_messages",
+      "breakpoints": true
     }
   ]
 }

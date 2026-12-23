@@ -51,7 +51,7 @@ describe.skipIf(!ready)("tenant isolation (as app_user)", () => {
   let owner: Pool;
   let appPool: Pool;
   let db: Db;
-  let a: { id: string; publicKey: string; linkToken: string; sourceId: string; customerId: string };
+  let a: { id: string; publicKey: string; linkToken: string; sourceId: string; customerId: string; wamid: string };
   let b: typeof a;
 
   async function seed(label: string) {
@@ -70,13 +70,13 @@ describe.skipIf(!ready)("tenant isolation (as app_user)", () => {
       [t, customer.id, event.id, linkToken]
     );
     await q("insert into jobs (tenant_id, key, type, run_at) values ($1, 'send:1', 'send', now())", [t]);
-    await q("insert into message_sends (tenant_id, request_id, send_key) values ($1, $2, 'send:1')", [t, request.id]);
+    await q("insert into message_sends (tenant_id, request_id, send_key, provider_message_id) values ($1, $2, 'send:1', $3)", [t, request.id, `wamid.iso-${label}-${publicKey}`]);
     await q("insert into link_events (tenant_id, request_id) values ($1, $2)", [t, request.id]);
     await q("insert into escalations (tenant_id, request_id, note) values ($1, $2, 'private')", [t, request.id]);
     await q("insert into suppressions (tenant_id, phone, reason) values ($1, '919876500000', 'STOP')", [t]);
     await q("insert into audit_log (tenant_id, actor, action, entity) values ($1, 'test', 'create', 'tenant')", [t]);
     await q("insert into secret_access_log (tenant_id, field, actor) values ($1, 'access_token', 'test')", [t]);
-    return { id: t, publicKey, linkToken, sourceId: source.id as string, customerId: customer.id as string };
+    return { id: t, publicKey, linkToken, sourceId: source.id as string, customerId: customer.id as string, wamid: `wamid.iso-${label}-${publicKey}` };
   }
 
   const countAll = async (table: string, keyCol: string, tenant: string) =>
@@ -263,6 +263,46 @@ describe.skipIf(!ready)("tenant isolation (as app_user)", () => {
     it("does not widen what the application can read directly", async () => {
       expect((await appPool.query("select count(*)::int as n from tenant_sources")).rows[0].n).toBe(0);
       expect((await appPool.query("select count(*)::int as n from review_requests")).rows[0].n).toBe(0);
+    });
+  });
+
+  describe("the lookups added with sending", () => {
+    it("finds a message by the id WhatsApp gave it, and nothing for an unknown id", async () => {
+      const { rows } = await appPool.query("select * from resolve_message($1)", [b.wamid]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].tenant_id).toBe(b.id);
+      expect((await appPool.query("select * from resolve_message($1)", [token()])).rows).toHaveLength(0);
+    });
+
+    it("finds every business that has a customer with a given number, and only those", async () => {
+      const { rows } = await appPool.query("select tenant_id from resolve_phone($1)", ["919876543210"]);
+      const ids = rows.map((r) => r.tenant_id);
+      expect(ids).toEqual(expect.arrayContaining([a.id, b.id]));
+      expect((await appPool.query("select * from resolve_phone($1)", ["911111111111"])).rows).toHaveLength(0);
+    });
+
+    it("hands out due jobs of every business to the tick, and leases them", async () => {
+      const { rows } = await appPool.query("select id, tenant_id, attempts from claim_due_jobs(200, 120)");
+      const mine = rows.filter((r) => [a.id, b.id].includes(r.tenant_id));
+      expect(mine.map((r) => r.tenant_id).sort()).toEqual([a.id, b.id].sort());
+      expect(mine.every((r) => r.attempts === 1)).toBe(true);
+      const states = (await owner.query("select status from jobs where tenant_id = any($1)", [[a.id, b.id]])).rows;
+      expect(states.every((r) => r.status === "running")).toBe(true);
+    });
+
+    it("is callable by the application role and by nobody else", async () => {
+      for (const fn of ["claim_due_jobs(integer, integer)", "resolve_message(text)", "resolve_phone(text)"]) {
+        const { rows } = await owner.query("select p.proacl::text as acl, p.prosecdef from pg_proc p where p.oid = $1::regprocedure", [fn]);
+        expect(rows[0].prosecdef, `${fn} runs as its owner`).toBe(true);
+        expect(rows[0].acl, `${fn} is not open to everyone`).not.toMatch(/(^|[{,])=X/);
+        expect(rows[0].acl, `${fn} can be run by app_user`).toContain("app_user=X");
+      }
+    });
+
+    it("lets the application keep platform facts such as the last tick, which carry no tenant data", async () => {
+      await appPool.query("insert into system_state (key, value) values ($1, '{}') on conflict (key) do update set value = excluded.value", [`iso-test-${a.id}`]);
+      expect((await appPool.query("select count(*)::int as n from system_state where key = $1", [`iso-test-${a.id}`])).rows[0].n).toBe(1);
+      await owner.query("delete from system_state where key = $1", [`iso-test-${a.id}`]);
     });
   });
 

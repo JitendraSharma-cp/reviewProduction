@@ -61,6 +61,6 @@ The tables above are in `lib/db/schema.ts` and `drizzle/0000_schema.sql`. Isolat
 - **Append-only:** `audit_log` and `secret_access_log` grant the application role SELECT and INSERT only.
 - **`tenants`:** a tenant can read and edit its own row. Creating or deleting tenants is an owner-role action, not an application one.
 - **Lookups before the tenant is known** use two `SECURITY DEFINER` functions, the only way past the policies: `resolve_source(public_key)` for webhooks and `resolve_link(token)` for customer links. They rely on the owner being able to read every row (true for Neon's owner role and for a CI superuser).
-- **Still to come:** a claim function for the job tick (phase 5), a lookup by WhatsApp message id for status webhooks (phase 5), and the audited super admin path (phase 7). Each is a narrow `SECURITY DEFINER` function, never the application role with more rights.
+- **Built in phase 5:** `claim_due_jobs`, `resolve_message` and `resolve_phone` (see 02-architecture). **Still to come:** the audited super admin path (phase 7). Each is a narrow `SECURITY DEFINER` function, never the application role with more rights.
 - **Tests:** `tests/isolation.test.ts` runs as `app_user` against a real database. Locally it skips without `APP_DATABASE_URL`; CI sets `REQUIRE_DB=1` and a Postgres service, so a missing database fails the build.
 
