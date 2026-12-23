@@ -80,3 +80,24 @@ and the payment-layer option (Razorpay, Cashfree and Zoho have self-serve webhoo
 ## What we need from sir for the PMS (tenant #1)
 
 See [08-open-questions.md](08-open-questions.md).
+
+## As built (phase 3): the webhook
+
+`POST /api/w/<public_key>`, code in `lib/intake/`, tests in `tests/intake*.test.ts`.
+
+| Step | What happens |
+|---|---|
+| Find the source | `resolve_source(key)`. Unknown, switched off, wrong type or a paused tenant all answer **404**, so the reply reveals nothing. |
+| Check the secret | `x-webhook-secret` header or `Authorization: Bearer`. Never the URL. Only a SHA-256 hash is stored. A source with no hash accepts nothing. Wrong: **401**. |
+| Read the body | At most 256 KB (**413**). Not JSON: **400**. |
+| Save the raw event | Its own committed transaction, unique on (tenant, source, event id). The event id comes from the mapping, the usual names, or a hash of the body when the sender gives none. |
+| Process | Trigger rule, then a name and a readable number (**422** if not, still stored), then the STOP list, then the customer upsert on phone, then the request. |
+| Answer | **200** for accepted, held, duplicate and ignored: do not retry. **500** if something broke on our side: the stored event is finished when the sender retries. |
+
+- **Held, not sent:** a tenant has `sending_enabled = false` until someone turns it on, and until then every request is stored as `held`. This is the production version of the demo's allow-list.
+- **Retries:** a stored event that is `received` or `failed` is processed again on the next delivery. One request per event is enforced by a unique index, so repeating is safe.
+- **Replay:** `replayEvent()` reprocesses a stored event with the current mapping. The dashboard button comes in phase 7.
+- **Field mapping:** `{ "externalId": "ref", "name": "guest.who", "phone": "guest.mobile" }`. Fields left out are found by the usual names, and wrappers such as `data` and `payload` are looked inside.
+- **Trigger rule:** `{}` (paid, delivered, completed and similar, or no label at all), `{"acceptAll":true}`, `{"anyOf":["invoice.paid"]}`, or `{"path":"data.state","anyOf":["Paid"]}`.
+- **Not built yet:** rate limiting per source, a secret rotation screen, and scheduling the send (phase 5). Phase 3 stops at a `scheduled` or `held` request.
+

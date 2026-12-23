@@ -20,5 +20,8 @@ npm run dev                 # http://localhost:3000, health check at /api/health
 | `npm run lint` / `typecheck` / `test` / `build` | The same four checks CI runs |
 | `npm run db:generate` | Writes a migration from `lib/db/schema.ts` |
 | `npm run db:migrate` | Applies migrations as the table owner |
+| `npm run db:setup-app-role` | Gives `app_user` a login and saves `APP_DATABASE_URL` to `.env` |
+| `npm run tenant:create -- --name "..." [--save-dev]` | Creates a tenant with a webhook source, sending OFF |
+| `npm run fake-pms [-- --base URL --phone N]` | Sends sample events to the webhook and checks the answers |
 
 The app never connects as the table owner: Neon's owner role bypasses row-level security. See `plan/03-data-model.md`.

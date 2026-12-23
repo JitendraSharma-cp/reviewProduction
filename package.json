@@ -15,7 +15,9 @@
     "db:check": "tsx scripts/db-check.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
-    "db:setup-app-role": "tsx scripts/setup-app-role.ts"
+    "db:setup-app-role": "tsx scripts/setup-app-role.ts",
+    "tenant:create": "tsx scripts/create-tenant.ts",
+    "fake-pms": "tsx scripts/fake-pms.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -28,7 +29,7 @@ const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull(
 export const tenantStatus = pgEnum("tenant_status", ["active", "paused"]);
 export const senderMode = pgEnum("sender_mode", ["own", "shared", "disabled"]);
 export const sourceType = pgEnum("source_type", ["webhook", "sheet", "csv", "quick_add", "qr_form", "poll"]);
-export const inboxStatus = pgEnum("inbox_status", ["received", "processed", "failed", "duplicate", "held"]);
+export const inboxStatus = pgEnum("inbox_status", ["received", "processed", "failed", "duplicate", "held", "ignored"]);
 export const requestStatus = pgEnum("request_status", ["scheduled", "sent", "link_opened", "escalated", "held", "failed", "cancelled"]);
 export const jobStatus = pgEnum("job_status", ["pending", "running", "done", "failed"]);
 export const sendStatus = pgEnum("send_status", ["queued", "sent", "delivered", "read", "failed", "unknown"]);
@@ -155,6 +156,8 @@ export const reviewRequests = pgTable(
   },
   (t) => [
     unique("review_requests_tenant_id_id_key").on(t.tenantId, t.id),
+    // One request per inbound event, so processing an event twice (a retry, a replay) cannot ask twice.
+    uniqueIndex("review_requests_event_key").on(t.tenantId, t.inboxEventId),
     index("review_requests_tenant_status_idx").on(t.tenantId, t.status),
     check("review_requests_link_token_len", sql`length(${t.linkToken}) >= 22`),
     foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: "review_requests_customer_fk" }),
