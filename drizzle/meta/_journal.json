@@ -50,6 +50,20 @@
       "when": 1798028920600,
       "tag": "0006_jobs_and_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798034712584,
+      "tag": "0007_auth_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798034715175,
+      "tag": "0008_auth_security",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,10 @@ jobs:
       DATABASE_URL_DIRECT: postgresql://owner:owner_password@localhost:5432/app?sslmode=disable
       APP_DB_PASSWORD: app_password_for_ci
       APP_DATABASE_URL: postgresql://app_user:app_password_for_ci@localhost:5432/app?sslmode=disable
+      ADMIN_DB_PASSWORD: admin_password_for_ci
+      ADMIN_DATABASE_URL: postgresql://admin_user:admin_password_for_ci@localhost:5432/app?sslmode=disable
+      BETTER_AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+      APP_BASE_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,5 +36,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run db:migrate
       - run: npm run db:setup-app-role
+      - run: npm run db:setup-admin-role
       - run: npm test
       - run: npm run build

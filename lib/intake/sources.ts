@@ -1,4 +1,7 @@
 import type { Pool } from "pg";
+
+/** Anything that can run a query: a pool for the owner role or for the super admin role. */
+export type Queryable = Pick<Pool, "query">;
 import { and, eq } from "drizzle-orm";
 import { newSourceCredentials } from "./credentials";
 import { tenantSources } from "@/lib/db/schema";
@@ -18,7 +21,7 @@ const DEFAULTS = [
  * Makes sure a tenant has every default source, as the table owner. Existing ones are left alone.
  * Returns the secret of a webhook source only when it had to create one (it is never stored in plain text).
  */
-export async function ensureDefaultSources(owner: Pool, tenantId: string): Promise<{ created: string[]; webhookSecret?: string; webhookKey?: string }> {
+export async function ensureDefaultSources(owner: Queryable, tenantId: string): Promise<{ created: string[]; webhookSecret?: string; webhookKey?: string }> {
   const have = new Set((await owner.query("select type from tenant_sources where tenant_id = $1", [tenantId])).rows.map((r) => r.type as string));
   const created: string[] = [];
   let webhookSecret: string | undefined;

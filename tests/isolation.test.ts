@@ -33,6 +33,10 @@ const TABLES = [
   { name: "secret_access_log", keyCol: "tenant_id", appendOnly: true, canDelete: false },
 ] as const;
 
+// Tenant-scoped tables of phase 7 (login). They have their own tests in phase7.test.ts because their rows are made by sign-in
+// and invite flows, not by the generic insert/update/delete checks below.
+const LOGIN_TABLES = ["memberships", "invites"];
+
 const token = () => randomBytes(16).toString("base64url");
 
 /** Drizzle wraps database errors as "Failed query" and keeps the real reason in `cause`. Returns all of it. */
@@ -112,7 +116,7 @@ describe.skipIf(!ready)("tenant isolation (as app_user)", () => {
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = 'public' and c.relkind = 'r'
           and (c.relname = 'tenants' or exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped))`);
-      expect(rows.map((r) => r.relname).sort()).toEqual(TABLES.map((t) => t.name).sort());
+      expect(rows.map((r) => r.relname).sort()).toEqual([...TABLES.map((t) => t.name), ...LOGIN_TABLES].sort());
       for (const row of rows) {
         expect(row.relrowsecurity, `${row.relname} has RLS enabled`).toBe(true);
         expect(row.relforcerowsecurity, `${row.relname} has RLS forced`).toBe(true);

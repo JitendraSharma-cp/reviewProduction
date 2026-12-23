@@ -2,14 +2,42 @@ import { createPool } from "./client";
 import { createAppDb, type Db } from "./tenant";
 import { loadEnv } from "../env";
 
+import type { Pool } from "pg";
+
 let cached: Db | undefined;
+let pool: Pool | undefined;
+let adminCached: Db | undefined;
+let adminPool: Pool | undefined;
 
 /** The application's database: connects as app_user, never as the table owner. Created on first use. */
 export function getAppDb(): Db {
-  if (!cached) {
+  return (cached ??= createAppDb(getAppPool()));
+}
+
+/** The pool behind getAppDb(), also used by the login library. */
+export function getAppPool(): Pool {
+  if (!pool) {
     const { APP_DATABASE_URL } = loadEnv();
     if (!APP_DATABASE_URL) throw new Error("APP_DATABASE_URL is not set. Run `npm run db:setup-app-role`.");
-    cached = createAppDb(createPool(APP_DATABASE_URL, { max: 5 }));
+    pool = createPool(APP_DATABASE_URL, { max: 5 });
   }
-  return cached;
+  return pool;
+}
+
+/**
+ * The super admin database role. Only code that has first checked a super admin session may call this (see
+ * lib/auth/session.ts, requireAdmin). It is a different login from the application role and is not reachable from the
+ * public routes.
+ */
+export function getAdminDb(): Db {
+  return (adminCached ??= createAppDb(getAdminPool()));
+}
+
+export function getAdminPool(): Pool {
+  if (!adminPool) {
+    const { ADMIN_DATABASE_URL } = loadEnv();
+    if (!ADMIN_DATABASE_URL) throw new Error("ADMIN_DATABASE_URL is not set. Run `npm run db:setup-admin-role`.");
+    adminPool = createPool(ADMIN_DATABASE_URL, { max: 3 });
+  }
+  return adminPool;
 }

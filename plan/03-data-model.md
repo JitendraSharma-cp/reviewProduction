@@ -64,3 +64,21 @@ The tables above are in `lib/db/schema.ts` and `drizzle/0000_schema.sql`. Isolat
 - **Built in phase 5:** `claim_due_jobs`, `resolve_message` and `resolve_phone` (see 02-architecture). **Still to come:** the audited super admin path (phase 7). Each is a narrow `SECURITY DEFINER` function, never the application role with more rights.
 - **Tests:** `tests/isolation.test.ts` runs as `app_user` against a real database. Locally it skips without `APP_DATABASE_URL`; CI sets `REQUIRE_DB=1` and a Postgres service, so a missing database fails the build.
 
+## As built (phase 7): people and roles
+
+New tables: `users`, `sessions`, `accounts`, `verifications`, `two_factors`, `auth_rate_limits` (Better Auth, own tables, no hosted
+service), plus `memberships` (one per user: `super_admin` with no tenant, or `owner` / `staff` of one tenant; a check
+constraint enforces it) and `invites` (kind `invite` or `reset`, only the SHA-256 of the token is stored, expiry, `used_at`).
+
+- **Auth tables have no row-level security.** They are not tenant data and only server code reads them. `app_user` can read and
+  write them, `admin_user` cannot write them. Every page re-reads the user and the tenant on each request, so a paused business or a
+  disabled member is locked out at once.
+- **Third role, `admin_user`:** NOBYPASSRLS, with an explicit `admin_all` policy on each tenant table (`FOR ALL ... USING (true)`).
+  It is the only role the super admin pages use, through `requireAdmin()`, and every admin change is audited as `admin:<userId>`.
+  It cannot update or delete `audit_log` or `secret_access_log`, cannot delete tenants, and cannot write the login tables.
+  `ADMIN_DATABASE_URL` is separate from `APP_DATABASE_URL`.
+- **New definer functions:** `memberships_for_user(user_id)` (who is this user, and is the tenant active), `peek_invite(hash)` and
+  `redeem_invite(hash, user_id)` (marks the token used once and creates the membership, atomically). They let a person who is not
+  yet inside a tenant redeem a link without any role being able to read all invites.
+- **Tests:** `tests/auth.test.ts` (invite to account to sign-in, one-time links, weak and breached passwords, sign-up disabled) and
+  `tests/phase7.test.ts` (role attributes, what each role can and cannot do, settings and admin actions, dashboard queries).

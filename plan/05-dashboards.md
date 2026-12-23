@@ -63,3 +63,27 @@ Copy the **ideas**, not the code:
 - A tenant isolation test.
 
 What not to copy: tokens in `localStorage`, open signup, and the absence of 2FA.
+
+## As built (phase 7)
+
+**Login:** Better Auth, email and password only, no public sign-up. The first super admin comes from `npm run admin:create`, which
+prints a one-time 24-hour link. Passwords are 12 to 128 characters and checked against a breach list (the check fails open with a
+warning if the service is unreachable). Sessions last 7 days in an httpOnly, SameSite=Lax cookie (Secure on https) and are
+revoked when the password is reset. Sign-in is limited to 8 tries in 5 minutes per address and 10 in 15 minutes per email. TOTP
+2-step verification with 10 backup codes: **required for super admins** (`requireAdmin()` sends them to `/account?setup2fa=1`),
+optional for owners. Invite and reset links are copied by hand until an email sender exists.
+
+**Super admin (`/admin`):** businesses (create with default sources, pause or resume, WhatsApp mode and token, source secret and
+mapping, owner invites, reset links, disable a member), plus cross-business events, messages, private feedback, jobs and audit
+log with masked phone numbers, and a health card that shows when the cron tick has gone quiet.
+
+**Business owner (`/app`):** requests with filters, search and CSV export, private feedback with the AI summary and suggested
+reply, quick add, file import (preview, then batches of 200, duplicates reported), the QR form with a printable page, Google Sheet
+connection (secret shown once), and settings (Place ID or pasted review link, owner alert number, delay, language, sending
+on/off; sending cannot be turned on without a Place ID). No tokens or technical settings.
+
+**Rules every action follows:** the server action checks the role first; the tenant id for owner actions always comes from the
+session, never from the form; data-changing API routes also check the request's origin; CSV cells that start with `= + - @` are
+neutralised. Staff accounts exist in the schema but have no screens yet.
+
+**Not done:** staff-only view, team invites by an owner, email delivery, password-reset email.
