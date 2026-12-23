@@ -1,54 +1,47 @@
-# 06. Roadmap and estimate
+# 06. Roadmap
 
-Assumes one developer working full-time with Claude's help. **Rough estimate, not measured.** Re-estimate after phase 1.
+Estimate for one developer working with Claude, full time: about **6-8 weeks** for version 1 (Stage 0, the free build).
+This is a judgement, not a measurement. Re-estimate after phase 2. Phases overlap in practice.
 
 ## Phases
 
-| Phase | Work | Time |
-|---|---|---|
-| 1. Foundation | Postgres schema with tenants, data layer, project structure, local setup | 3-4 days |
-| 2. Inbound | `/w/<key>` receiver, secret check, raw event storage, duplicate handling, field mapping, fake PMS sender for tests | 3-4 days |
-| 3. Sending | pg-boss delayed jobs and retries, WhatsApp template send, delivery-status webhook, STOP handling | 4-5 days |
-| 4. Client side | Signed `/r` and `/p` links, private form, Gemini escalation, owner alert | 3-4 days |
-| 5. Admin | Login, dashboard pages, tenant settings screen | 4-5 days |
-| 6. Production | Dockerfile, AWS server and RDS, HTTPS, backups, GitHub Actions deploy | 3-4 days |
-| 7. Testing and hardening | Tests, cross-tenant isolation tests, logging and alerts, bug fixes | 3-4 days |
+| # | Phase | Work | Days |
+|---|---|---|---|
+| 1 | **Foundations** | Project setup, Drizzle, migrations, environment handling, CI (lint, typecheck, tests) | 2-3 |
+| 2 | **Data and isolation** | All tables, two database roles, forced RLS, `withTenant()`, **the isolation test suite in CI** | 4-5 |
+| 3 | **Intake** | `/api/w/<key>` with secret check, raw-event storage, dedupe, field mapping, trigger rule, held state, replay. A fake PMS sender. The PMS as tenant #1. | 4-5 |
+| 4 | **Other inputs** | Sheet script and guide, CSV/Excel import, quick-add, QR/link form with abuse controls | 5-6 |
+| 5 | **Jobs and sending** | `JobQueue` interface, jobs table, tick endpoint with leases, three triggers, health banner. `message_sends`, WhatsApp send, status webhook, STOP and suppression list, template category tracking | 5-6 |
+| 6 | **Customer pages and escalation** | Signed `/r` and `/p`, Gemini summary, owner alert | 4 |
+| 7 | **Login and dashboards** | Better Auth, roles, invites, 2FA for super admins, the super admin dashboard, the client owner dashboard | 8-10 |
+| 8 | **Hardening** | Tests across phases, Sentry, JSON logs, uptime check, backup restore drill, client data agreement, setup guides | 4-5 |
 
-Total about 23-30 working days, so roughly **4-6 weeks** with overlap and buffer.
+Total about 36-44 working days.
 
 ## Milestones to show sir
 
-1. **End of week 1**: a fake PMS event goes through the full flow against a local database.
-2. **End of week 2**: a real WhatsApp message goes out from the staging server.
-3. **End of week 3-4**: the real PMS is connected on AWS, with a working dashboard.
+1. **End of phase 3 (about week 2):** a fake PMS event goes through intake, is stored, and duplicates are ignored. Tenant isolation tests pass.
+2. **End of phase 5 (about week 4):** an event becomes a real WhatsApp message after the delay, using a test number.
+3. **End of phase 7 (about week 6-7):** the real PMS is connected, with a working super admin dashboard and a client owner dashboard.
 
-## Dependencies outside our code
+## Run in parallel from day one (these have lead time)
 
-| Dependency | Impact |
+| Task | Why now |
 |---|---|
-| PMS webhook spec and sample payload from sir | Blocks the real mapping in phase 2. A fake sender is used until then. |
-| AWS access (account, permissions, domain) | Blocks phase 6, can take days to approve. Request early. |
-| Sir's review rounds | Each round adds days |
-| Client agreement wording on consent | Unknown time |
-| WhatsApp (tenant #1) | **Not a blocker**: CreatPix is verified and the demo's number, token and templates carry over. |
-| WhatsApp for later tenants | Per-tenant number verification, done when each client joins |
+| Start **Meta business verification and Tech Provider App Review** | Needed for per-client numbers. Verification time is unclear (third-party guides say 1 to 14 business days, sometimes up to 4 weeks, UNVERIFIED). |
+| Submit one **transactional template** for CreatPix's own number, check its category | Meta decides the category. Know the real cost before quoting clients. |
+| Pull **Meta's India rate card** (CSV) | The per-message figures in this plan come from third parties. |
+| Ask sir the PMS questions in [08-open-questions.md](08-open-questions.md) | The payload shape blocks real mapping |
+| Create **company-owned accounts** (hosting, database, Meta, email) | Avoids ownership transfer later |
+| Check the **Gemini** free-tier data terms | Private feedback text is sensitive |
+| Draft the **client data agreement** (CreatPix as processor, client as data owner) | Needed before any real client |
 
-## Shorter or longer
+## What changes the estimate
 
-- **About 3 weeks**: skip the dashboard in v1 (use database queries and logs), reuse the PMS login, defer STOP handling.
-- **7+ weeks**: the PMS has no webhook and we must poll its API, or a second client's integration is added to v1.
-
-## Version 1 scope (summary)
-
-- Postgres with multi-tenant schema
-- Webhook receiver with field mapping, CSV upload, Sheet script
-- pg-boss delayed sends with retries
-- WhatsApp two-button message and status webhook
-- Signed `/r` and `/p`, Gemini escalation, owner alert
-- Super admin dashboard with login
-- AWS deployment with backups
+- **Shorter:** drop the client owner dashboard from v1 (super admin enters data for clients), or skip the QR form.
+- **Longer:** the PMS has no webhook and needs a polling adapter, a second client's integration is added to v1, or Meta verification blocks per-client numbers.
 
 ## After version 1
 
-Tenant-user view, per-tenant WhatsApp numbers via Embedded Signup, polling and QR connectors, native Zoho/Razorpay adapters,
-queue and hosting upgrades (see the expansion path in [02-architecture.md](02-architecture.md)).
+Stage 1 upgrade when the first real client arrives: see [10-upgrade-path.md](10-upgrade-path.md). Then polling adapters,
+payment-gateway presets, a mapping wizard for clients, email sending, and per-client WhatsApp numbers through Embedded Signup.

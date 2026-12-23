@@ -1,7 +1,24 @@
 # Feedback & Escalation Platform
 
-Production, multi-tenant version of the CreatPix feedback demo.
-The original demo lives untouched in `../projectGoogleReview`.
+Production, multi-tenant version of the CreatPix feedback demo. The original demo lives untouched in `../projectGoogleReview`.
 
-- `plan/` : decisions, architecture, data model, roadmap, risks, open questions, research. Start at `plan/README.md`.
-- Application code: not started yet (planned: Next.js + TypeScript + PostgreSQL + pg-boss, hosted on AWS).
+- `plan/`: decisions, architecture, data model, roadmap, risks. Start at `plan/README.md`.
+- Stack: Next.js, TypeScript, Tailwind, Zod, Drizzle, PostgreSQL (Neon for the free build). Hosting and job engine are
+  described in `plan/02-architecture.md`.
+
+## Run it
+
+```
+npm install
+copy .env.example .env      # then fill in the two Neon connection strings
+npm run db:check            # read-only: connects and reports the role
+npm run dev                 # http://localhost:3000, health check at /api/health
+```
+
+| Command | What it does |
+|---|---|
+| `npm run lint` / `typecheck` / `test` / `build` | The same four checks CI runs |
+| `npm run db:generate` | Writes a migration from `lib/db/schema.ts` |
+| `npm run db:migrate` | Applies migrations as the table owner |
+
+The app never connects as the table owner: Neon's owner role bypasses row-level security. See `plan/03-data-model.md`.

@@ -1,0 +1,65 @@
+# 05. Dashboards, login and roles
+
+One Next.js app serves both dashboards, on a domain such as `reviews.creatpix.com` (name to be decided). Customer pages
+(`/r`, `/p`) and webhook routes live in the same app. The short customer links can later move to a separate domain so a
+dashboard problem cannot affect them.
+
+## Roles
+
+| Role | Who | Sees and can do |
+|---|---|---|
+| **Super admin** | CreatPix team | Every tenant. Creates, edits and pauses tenants. Sets WhatsApp credentials (masked after saving), Place ID, field mappings, templates. Webhook logs, failures, replay. Health. Audit log. |
+| **Owner** | A client's business owner | Only their own business: customers, request statuses, private complaints with AI summary and suggested reply, stats, quick add, import, QR form, limited settings. **No tokens, no technical settings, no other tenants.** |
+| **Staff** | A client's employee | Quick add and a read-only view. Can be added later. |
+
+Every user has a membership (`role`, `tenant_id`; null for super admin). Every query filters by tenant, and RLS enforces it.
+
+## Super admin dashboard (version 1)
+
+1. **Tenants:** list, create, edit, pause.
+2. **Tenant settings:** WhatsApp number and token (hidden after saving), template names and last known category, Google Place ID, delay, owner alert number, consent setting, pilot allow-list.
+3. **Sources:** per tenant, the webhook URL and secret to copy, field mapping, trigger rule, a **test with a sample payload**, enable or disable.
+4. **Events:** every inbound event with status (processed, failed, duplicate, held) and a replay button.
+5. **Messages:** every WhatsApp send with status (sent, delivered, read, failed), template category, and the error.
+6. **Escalations:** private feedback across tenants.
+7. **Health:** failed jobs, `last_tick_at` banner (free stage), recent errors, per-tenant failure rate.
+8. **Users and invites:** create the first super admins by script, invite owners by link.
+9. **Audit log.**
+
+## Client owner dashboard (version 1)
+
+1. **Home:** requests sent, links opened, private complaints, a simple weekly view.
+2. **Customers and requests:** a list with status per request.
+3. **Quick add:** name, WhatsApp number with country code, service.
+4. **Import:** Excel or CSV, with column mapping and a preview.
+5. **QR / link form:** download a printable QR code and copy the link.
+6. **Feedback:** private complaints with the AI summary, urgency, and a suggested reply.
+7. **Settings (limited):** Google Place ID, owner alert number, pause sending. Delay within allowed limits.
+8. **Team:** invite staff (later).
+
+## Login and security
+
+- **Better Auth**, self-hosted, with a Drizzle adapter. User and session tables stay in our own Postgres to avoid lock-in.
+- **No public signup.** The first super admins are created by a one-time script. Owners join by an **invite link** (copyable at first; emailed once an email sender exists).
+- **2-step verification (TOTP)** required for super admins, optional for owners, with backup codes.
+- **Sessions:** httpOnly, Secure, SameSite cookie. **Not** `localStorage`: any cross-site-scripting bug could steal a stored token.
+- **Brute force:** rate limit login attempts per email and per IP.
+- **Session revocation:** ending sessions after a password change. **Verify** that Better Auth supports this, or add a `password_changed_at` check.
+- **Password rules:** minimum length, checked against common breached passwords.
+- Every dashboard page and API route checks the session **in server code**, not just in the UI.
+- Audit log of who changed what. Secrets are redacted in the log. A saved token is never shown again.
+- The demo's open `/demo`, `/api/state`, `/api/trigger` and `/api/reset` do not carry over.
+
+## Patterns worth copying from the pixchat project
+
+A sibling internal project (`pixchat/AI-automation`, Python/FastAPI) has a mature auth design that was reviewed on 2026-12-22.
+Copy the **ideas**, not the code:
+
+- Argon2 password hashing, with a dummy-hash check so unknown emails take the same time.
+- Re-reading the user and tenant from the database on **every** request, so a suspended tenant or disabled user is blocked at once.
+- A `password_changed_at` timestamp that invalidates all older sessions.
+- One-time reset and invite tokens stored only as hashes, with expiry, deleted after use.
+- Rate limits that do not reveal whether an email exists, with a lock against parallel guessing.
+- A tenant isolation test.
+
+What not to copy: tokens in `localStorage`, open signup, and the absence of 2FA.
