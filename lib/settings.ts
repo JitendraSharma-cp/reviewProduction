@@ -35,7 +35,6 @@ const input = z.object({
   placeId: z.string().max(400).default(""),
   ownerPhone: z.string().max(30).default(""),
   delayMinutes: z.coerce.number().int().min(0),
-  language: z.enum(["en", "hi", "gu"]).default("en"),
 });
 
 export type SettingsResult = { ok: true } | { ok: false; error: string };
@@ -61,9 +60,9 @@ export async function saveSettings(db: Db, tenantId: string, raw: unknown, actor
   await withTenant(db, tenantId, async (tx) => {
     await tx
       .update(tenantSettings)
-      .set({ googlePlaceId: placeId, ownerAlertPhone: ownerPhone, sendDelayMinutes: value.delayMinutes, language: value.language, updatedAt: new Date() })
+      .set({ googlePlaceId: placeId, ownerAlertPhone: ownerPhone, sendDelayMinutes: value.delayMinutes, updatedAt: new Date() })
       .where(eq(tenantSettings.tenantId, tenantId));
-    await audit(tx, tenantId, actor, "settings.updated", "tenant_settings", tenantId, { placeIdSet: Boolean(placeId), ownerPhoneSet: Boolean(ownerPhone), delayMinutes: value.delayMinutes, language: value.language });
+    await audit(tx, tenantId, actor, "settings.updated", "tenant_settings", tenantId, { placeIdSet: Boolean(placeId), ownerPhoneSet: Boolean(ownerPhone), delayMinutes: value.delayMinutes });
   });
   return { ok: true };
 }
@@ -76,8 +75,8 @@ export type SendingResult = { ok: true; released: number } | { ok: false; error:
  */
 export async function setSending(db: Db, tenantId: string, on: boolean, actor: string): Promise<SendingResult> {
   const state = await withTenant(db, tenantId, async (tx) => {
-    const [settings] = await tx.select({ placeId: tenantSettings.googlePlaceId, delay: tenantSettings.sendDelayMinutes }).from(tenantSettings);
-    const [whatsapp] = await tx.select({ mode: tenantWhatsapp.senderMode }).from(tenantWhatsapp);
+    const [settings] = await tx.select({ placeId: tenantSettings.googlePlaceId, delay: tenantSettings.sendDelayMinutes }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
+    const [whatsapp] = await tx.select({ mode: tenantWhatsapp.senderMode }).from(tenantWhatsapp).where(eq(tenantWhatsapp.tenantId, tenantId));
     return { placeId: settings?.placeId ?? null, delay: settings?.delay ?? 120, mode: whatsapp?.mode ?? "disabled" };
   });
   if (on && !state.placeId) return { ok: false, error: "Set the Google Place ID first, so the review button has somewhere to go." };

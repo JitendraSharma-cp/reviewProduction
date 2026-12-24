@@ -64,6 +64,20 @@
       "when": 1798034715175,
       "tag": "0008_auth_security",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798096010563,
+      "tag": "0009_drop_language",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798096014648,
+      "tag": "0010_admin_delete",
+      "breakpoints": true
     }
   ]
 }

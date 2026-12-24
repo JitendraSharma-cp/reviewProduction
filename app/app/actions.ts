@@ -39,7 +39,7 @@ export async function quickAddAction(_: ActionState, form: FormData): Promise<Ac
 export async function saveOwnSettingsAction(_: ActionState, form: FormData): Promise<ActionState> {
   const user = await requireTenantUser({ owner: true });
   try {
-    const result = await saveSettings(user.db, user.tenantId, { placeId: text(form, "placeId"), ownerPhone: text(form, "ownerPhone"), delayMinutes: text(form, "delayMinutes"), language: text(form, "language") || "en" }, `user:${user.userId}`, { maxDelayMinutes: OWNER_MAX_DELAY_MINUTES });
+    const result = await saveSettings(user.db, user.tenantId, { placeId: text(form, "placeId"), ownerPhone: text(form, "ownerPhone"), delayMinutes: text(form, "delayMinutes") }, `user:${user.userId}`, { maxDelayMinutes: OWNER_MAX_DELAY_MINUTES });
     revalidatePath("/app");
     revalidatePath("/app/settings");
     return result.ok ? { message: "Settings saved." } : { error: result.error };

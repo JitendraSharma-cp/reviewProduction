@@ -153,8 +153,7 @@ It records `system_state.last_tick`, and `GET /api/health/ticks` answers 503 whe
 and a short opportunistic tick after each accepted webhook (at most once per 30 seconds). The endpoint needs `x-tick-secret` (or a bearer token) equal to `TICK_SECRET`; with no secret set it refuses everything.
 cron-job.org settings: URL `https://<host>/api/jobs/tick`, method POST, header `x-tick-secret`, every minute, timeout 30 s. The answer is `{"ok":true,"n":N}`.
 
-**Who sends.** `tenant_whatsapp.sender_mode`: `shared` uses CreatPix's number from `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` with the tenant's template or `WA_TEMPLATE_CLIENT_BUTTONS`;
-`own` uses the tenant's number, with its token encrypted (AES-256-GCM, per-tenant key derived from `MASTER_KEY` with HKDF, tenant and field bound as associated data, `key_version` for rotation)
+**Who sends.** `tenant_whatsapp.sender_mode`: every business sends from its own number (`own`); there is no shared CreatPix number any more (a leftover `shared` row sends nothing). `own` uses the tenant's number, with its token encrypted (AES-256-GCM, per-tenant key derived from `MASTER_KEY` with HKDF, tenant and field bound as associated data, `key_version` for rotation)
 and every decryption written to `secret_access_log`; `disabled` holds requests. Set it with `npm run tenant:whatsapp`; turn sending on with `npm run tenant:sending -- --tenant <id> --on --release`.
 The template has the body `{{1}}` name, `{{2}}` service (or the business name) and two URL buttons whose `{{1}}` is the request's link token (`/r/{{1}}`, `/p/{{1}}`).
 
@@ -194,7 +193,7 @@ business and a customer). The token is shape-checked before it touches the datab
     with the rule-based version as the floor. The note is wrapped in `<customer_note>` tags and treated as data, phone numbers and email
     addresses are removed before it leaves, the customer's own number is never sent, and only strict, length-checked JSON is accepted.
     The answer is shown only to the owner and never as HTML. A missing key, a timeout, a bad answer or an HTTP error all fall back.
-  - The alert is a WhatsApp template (`tenant_whatsapp.alert_template`, or `WA_TEMPLATE_OWNER_ALERT`) to the business's
+  - The alert is a WhatsApp template (`tenant_whatsapp.alert_template`) to the business's
     `owner_alert_phone`, with no buttons and body parameters: customer, service, urgency, summary, suggested reply. It uses the same
     `claimSend` guard as the review message (`lib/whatsapp/outbox.ts`, key `alert:<escalation id>:<attempt>`): never sent twice, an
     unclear outcome is recorded `unknown` and not resent, temporary failures retry with backoff, permanent ones end as `failed`.

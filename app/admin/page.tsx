@@ -52,11 +52,15 @@ export default async function AdminHome() {
           ))}
         </Table>
       </Card>
-      <Card title="Jobs that need a look" aside={<Link href="/admin/jobs" className="text-sm underline">All</Link>}>
+      <Card title="Jobs that need a look">
         <Table head={["Business", "Type", "Status", "Tries", "Due", "Error"]} empty="No problem jobs.">
           {problems.slice(0, 10).map((j) => (
             <tr key={j.id}>
-              <Cell>{j.tenant}</Cell>
+              <Cell>
+                <Link href={`/admin/tenants/${j.tenantId}/jobs`} className="underline">
+                  {j.tenant}
+                </Link>
+              </Cell>
               <Cell>{j.type}</Cell>
               <Cell>
                 <Badge tone={statusTone(j.status)}>{j.status}</Badge>

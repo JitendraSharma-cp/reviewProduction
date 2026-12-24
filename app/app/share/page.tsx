@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import { Card, Notice, PageTitle } from "@/components/ui";
+import { Card, Locked, PageTitle } from "@/components/ui";
 import { requireTenantUser } from "@/lib/auth/session";
 import { baseUrl, formKey } from "@/lib/dashboard/context";
 import { PrintButton } from "./PrintButton";
@@ -11,7 +11,7 @@ export default async function Share() {
     return (
       <>
         <PageTitle>QR and link</PageTitle>
-        <Notice tone="amber">The sign-up form is not available for your business yet. Ask your CreatPix contact.</Notice>
+        <Locked what="The QR code and sign-up form" />
       </>
     );
   }

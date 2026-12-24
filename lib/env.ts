@@ -33,17 +33,12 @@ const schema = z.object({
   // The secret the job tick endpoint expects in x-tick-secret. Without it the endpoint refuses every call.
   TICK_SECRET: z.string().min(16).optional(),
 
-  // CreatPix's own WhatsApp number, used by tenants whose sender mode is "shared".
-  WHATSAPP_PHONE_NUMBER_ID: z.string().regex(/^\d+$/, "must be numeric").optional(),
-  WHATSAPP_ACCESS_TOKEN: z.string().min(1).optional(),
+  // Each business sends from its own WhatsApp number (its ID and token are stored encrypted per business), so there is no
+  // platform-wide number or token here.
   WHATSAPP_API_VERSION: z.string().regex(/^v\d+\.\d+$/, "looks like v25.0").default("v25.0"),
-  // Default message template when a tenant has none of its own.
-  WA_TEMPLATE_CLIENT_BUTTONS: z.string().min(1).optional(),
   // Meta's webhook: the app secret signs every POST, the verify token answers the one-time GET challenge.
   WHATSAPP_APP_SECRET: z.string().min(1).optional(),
   WHATSAPP_VERIFY_TOKEN: z.string().min(1).optional(),
-  // Default template for the owner's alert about private feedback, when a tenant has none of its own.
-  WA_TEMPLATE_OWNER_ALERT: z.string().min(1).optional(),
 
   // Where server errors are reported (Sentry project DSN). Without it nothing is sent.
   SENTRY_DSN: z.string().refine((v) => URL.canParse(v) && /^https?:$/.test(new URL(v).protocol), "must be a Sentry DSN URL").optional(),

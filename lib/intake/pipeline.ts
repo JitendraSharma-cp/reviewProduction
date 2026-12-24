@@ -51,7 +51,7 @@ export async function ingestEvent(db: Db, source: IntakeSource, payload: unknown
     const [row] = await tx
       .select({ id: inboxEvents.id, status: inboxEvents.status })
       .from(inboxEvents)
-      .where(and(eq(inboxEvents.sourceId, source.sourceId), eq(inboxEvents.externalId, externalId)));
+      .where(and(eq(inboxEvents.tenantId, source.tenantId), eq(inboxEvents.sourceId, source.sourceId), eq(inboxEvents.externalId, externalId)));
     return { id: row.id, existing: true as const, status: row.status };
   });
 
@@ -80,7 +80,7 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
   const [event] = await tx
     .select({ status: inboxEvents.status, rawPayload: inboxEvents.rawPayload })
     .from(inboxEvents)
-    .where(eq(inboxEvents.id, eventId))
+    .where(and(eq(inboxEvents.tenantId, source.tenantId), eq(inboxEvents.id, eventId)))
     .for("update");
   if (!event) throw new Error("event not found");
   if (!options.force && !(RETRYABLE as readonly string[]).includes(event.status)) return { outcome: "duplicate", eventId };
@@ -114,7 +114,7 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
   }
 
   // The STOP list is checked before anything else is created.
-  const [stopped] = await tx.select({ id: suppressions.id }).from(suppressions).where(eq(suppressions.phone, fields.phone));
+  const [stopped] = await tx.select({ id: suppressions.id }).from(suppressions).where(and(eq(suppressions.tenantId, source.tenantId), eq(suppressions.phone, fields.phone)));
   if (stopped) {
     const reason = "This customer asked not to be messaged.";
     await finish("held", reason);
@@ -128,7 +128,7 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
       .select({ id: reviewRequests.id })
       .from(reviewRequests)
       .innerJoin(customers, and(eq(customers.tenantId, reviewRequests.tenantId), eq(customers.id, reviewRequests.customerId)))
-      .where(and(eq(customers.phone, fields.phone), gt(reviewRequests.createdAt, since), or(isNull(reviewRequests.inboxEventId), ne(reviewRequests.inboxEventId, eventId))))
+      .where(and(eq(reviewRequests.tenantId, source.tenantId), eq(customers.phone, fields.phone), gt(reviewRequests.createdAt, since), or(isNull(reviewRequests.inboxEventId), ne(reviewRequests.inboxEventId, eventId))))
       .limit(1);
     if (recent) {
       const reason = "This number was asked recently.";
@@ -137,7 +137,7 @@ async function processEvent(tx: TenantTx, source: IntakeSource, eventId: string,
     }
   }
 
-  const [settings] = await tx.select().from(tenantSettings);
+  const [settings] = await tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, source.tenantId));
   const sendingEnabled = settings?.sendingEnabled ?? false;
   const delayMinutes = settings?.sendDelayMinutes ?? 120;
   const runAt = new Date(Date.now() + delayMinutes * 60_000);

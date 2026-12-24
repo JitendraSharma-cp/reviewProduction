@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getViewer } from "@/lib/auth/session";
 import { getAppDb } from "@/lib/db/app";
 import { buildItems, IMPORT_BATCH, importRows, ImportError, MAX_IMPORT_BYTES, parseSpreadsheet, previewItems, suggestMapping, type ColumnMapping, type ImportItem } from "@/lib/intake/importer";
-import { loadTenantSource } from "@/lib/intake/sources";
+import { LOCKED_MESSAGE, loadTenantSource } from "@/lib/intake/sources";
 import { log } from "@/lib/log";
 import { sameOrigin } from "@/lib/origin";
 
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
       const parsed = batchSchema.safeParse(await request.json());
       if (!parsed.success) return Response.json({ ok: false, message: "That batch is not valid." }, { status: 400 });
       const source = await loadTenantSource(user.db, user.tenantId, "csv").catch(() => null);
-      if (!source) return Response.json({ ok: false, message: "File import is not set up for this business." }, { status: 409 });
+      if (!source) return Response.json({ ok: false, message: LOCKED_MESSAGE }, { status: 403 });
       const summary = await importRows(user.db, source, parsed.data.items as ImportItem[]);
       return Response.json({ ok: true, summary });
     }
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
       mapping = parsedMapping.data;
     }
     const source = await loadTenantSource(user.db, user.tenantId, "csv").catch(() => null);
-    if (!source) return Response.json({ ok: false, message: "File import is not set up for this business." }, { status: 409 });
+    if (!source) return Response.json({ ok: false, message: LOCKED_MESSAGE }, { status: 403 });
     const items = buildItems(sheet, mapping, source.defaultCountry);
     return Response.json({ ok: true, headers: sheet.headers, mapping, preview: previewItems(items), items: items.filter((item) => !item.problem) });
   } catch (error) {

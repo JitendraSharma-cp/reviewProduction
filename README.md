@@ -25,7 +25,7 @@ npm run dev                 # http://localhost:3000, health check at /api/health
 | `npm run admin:create -- --email you@example.com` | Makes the first super admin: prints a one-time, 24-hour link to set the password (there is no public sign-up) |
 | `npm run tenant:create -- --name "..." [--save-dev]` | Creates a tenant with its four default sources (webhook, quick add, file import, QR form), sending OFF |
 | `npm run tenants:ensure-sources [-- --tenant <id>]` | Adds any default source a tenant is missing |
-| `npm run tenant:whatsapp -- --tenant <id> --mode shared\|own\|disabled ...` | Sets how a tenant sends (own-number tokens come from `TENANT_WA_TOKEN`, are encrypted, never shown) |
+| `npm run tenant:whatsapp -- --tenant <id> --mode own\|disabled ...` | Sets how a tenant sends (own-number tokens come from `TENANT_WA_TOKEN`, are encrypted, never shown) |
 | `npm run tenant:sending -- --tenant <id> --on [--release]` | Turns sending on (and releases held requests) or `--off` |
 | `npm run tenant:settings -- --tenant <id> [--place-id ...] [--owner-phone ...] [--delay-minutes N]` | Sets the Google Place ID, the owner's alert number and the send delay |
 | `npm run fake-pms [-- --base URL --phone N]` | Sends sample events to the webhook and checks the answers |

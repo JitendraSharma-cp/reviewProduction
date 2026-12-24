@@ -8,11 +8,7 @@ export const metadata: Metadata = { title: "Admin", robots: { index: false, foll
 const ITEMS = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/tenants", label: "Businesses" },
-  { href: "/admin/events", label: "Events" },
-  { href: "/admin/messages", label: "Messages" },
-  { href: "/admin/feedback", label: "Private feedback" },
-  { href: "/admin/jobs", label: "Jobs" },
-  { href: "/admin/audit", label: "Audit log" },
+  { href: "/admin/admins", label: "Super admins" },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

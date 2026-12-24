@@ -73,9 +73,18 @@ revoked when the password is reset. Sign-in is limited to 8 tries in 5 minutes p
 2-step verification with 10 backup codes: **required for super admins** (`requireAdmin()` sends them to `/account?setup2fa=1`),
 optional for owners. Invite and reset links are copied by hand until an email sender exists.
 
-**Super admin (`/admin`):** businesses (create with default sources, pause or resume, WhatsApp mode and token, source secret and
-mapping, owner invites, reset links, disable a member), plus cross-business events, messages, private feedback, jobs and audit
-log with masked phone numbers, and a health card that shows when the cron tick has gone quiet.
+**Super admin (`/admin`):** the top bar has only Overview (with a health card that shows when the cron tick has gone quiet),
+Businesses and Super admins (invite another, delete one; you cannot delete yourself or the last one). Everything else lives
+inside one business, as tabs, so nothing from different businesses is mixed on a page: **Settings** (collapsible sections:
+sending, review settings, WhatsApp sender, sources, rename, delete), **People** (invite, reset link, disable, delete),
+**Events** (with replay), **Messages**, **Private feedback**, **Jobs** and **Audit log**. Phone numbers are masked.
+Deleting a business needs its exact name typed, removes everything it owns and the people who belonged only to it, and
+cannot be undone; its own audit entries go with it, so a line is written to the server log. Every business sends from its own
+WhatsApp number: there is no shared CreatPix number and no language setting.
+
+**Locked features:** when the super admin switches a source off (quick add, file import, QR form or Google Sheet), the owner's
+matching menu entry shows a lock, the page says "locked, ask your provider to enable it", and the server refuses the action
+with the same message.
 
 **Business owner (`/app`):** requests with filters, search and CSV export, private feedback with the AI summary and suggested
 reply, quick add, file import (preview, then batches of 200, duplicates reported), the QR form with a printable page, Google Sheet

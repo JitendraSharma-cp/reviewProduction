@@ -54,7 +54,7 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
   beforeAll(() => {
     t = openTestDb();
     holder.db = t.db;
-    setEnv({ MASTER_KEY: master.toString("base64"), WHATSAPP_PHONE_NUMBER_ID: "9990001111", WHATSAPP_ACCESS_TOKEN: "platform-token", WA_TEMPLATE_CLIENT_BUTTONS: "default_tpl", WA_TEMPLATE_OWNER_ALERT: "owner_alert_tpl" });
+    setEnv({ MASTER_KEY: master.toString("base64") });
   });
   beforeEach(() => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);

@@ -3,6 +3,7 @@ import { audit } from "@/lib/audit";
 import { tenantSources } from "@/lib/db/schema";
 import { withTenant, type Db } from "@/lib/db/tenant";
 import { newSourceCredentials } from "@/lib/intake/credentials";
+import { LOCKED_MESSAGE } from "@/lib/intake/sources";
 
 /**
  * A business that keeps its customers in a Google Sheet connects the script in connectors/google-sheet. It gets its own source
@@ -20,12 +21,13 @@ export interface SheetConnection {
 export async function connectSheet(db: Db, tenantId: string, actor: string, options: { rotate?: boolean } = {}): Promise<SheetConnection> {
   return withTenant(db, tenantId, async (tx) => {
     const [existing] = await tx
-      .select({ id: tenantSources.id, publicKey: tenantSources.publicKey })
+      .select({ id: tenantSources.id, publicKey: tenantSources.publicKey, enabled: tenantSources.enabled })
       .from(tenantSources)
-      .where(and(eq(tenantSources.type, "sheet")))
+      .where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.type, "sheet")))
       .limit(1);
     const creds = newSourceCredentials();
     if (existing) {
+      if (!existing.enabled) throw new Error(LOCKED_MESSAGE);
       if (!options.rotate) return { publicKey: existing.publicKey, created: false };
       await tx.update(tenantSources).set({ secretHash: creds.secretHash }).where(eq(tenantSources.id, existing.id));
       await audit(tx, tenantId, actor, "source.secret_rotated", "tenant_source", existing.id, { type: "sheet" });
@@ -47,7 +49,7 @@ export function webhookUrl(baseUrl: string, publicKey: string): string {
 
 export async function sheetSource(db: Db, tenantId: string): Promise<{ publicKey: string } | null> {
   return withTenant(db, tenantId, async (tx) => {
-    const [row] = await tx.select({ publicKey: tenantSources.publicKey }).from(tenantSources).where(eq(tenantSources.type, "sheet")).limit(1);
+    const [row] = await tx.select({ publicKey: tenantSources.publicKey }).from(tenantSources).where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.type, "sheet"))).limit(1);
     return row ?? null;
   });
 }

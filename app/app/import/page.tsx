@@ -1,9 +1,18 @@
-import { PageTitle } from "@/components/ui";
+import { Locked, PageTitle } from "@/components/ui";
 import { requireTenantUser } from "@/lib/auth/session";
+import { featureAccess } from "@/lib/dashboard/context";
 import { ImportWizard } from "./ImportWizard";
 
 export default async function ImportPage() {
-  await requireTenantUser({ owner: true });
+  const user = await requireTenantUser({ owner: true });
+  if (!(await featureAccess(user.db, user.tenantId)).csv) {
+    return (
+      <>
+        <PageTitle>Import a file</PageTitle>
+        <Locked what="File import" />
+      </>
+    );
+  }
   return (
     <>
       <PageTitle>Import a file</PageTitle>

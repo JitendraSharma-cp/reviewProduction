@@ -1,13 +1,12 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { ActionForm } from "@/components/ActionForm";
-import { Badge, Card, Cell, inputClass, Notice, PageTitle, statusTone, Table, when } from "@/components/ui";
+import { Badge, Collapsible, inputClass, when } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
-import { memberships, tenantSettings, tenantSources, tenantWhatsapp, tenants, users } from "@/lib/db/schema";
+import { tenantSettings, tenantSources, tenantWhatsapp, tenants } from "@/lib/db/schema";
 import { withTenant } from "@/lib/db/tenant";
 import { ADMIN_MAX_DELAY_MINUTES } from "@/lib/settings";
-import { inviteAction, memberActiveAction, resetLinkAction, rotateSecretAction, saveSettingsAction, saveSourceAction, saveWhatsappAction, setSendingAction, setStatusAction } from "../../actions";
+import { deleteTenantAction, renameTenantAction, rotateSecretAction, saveSettingsAction, saveSourceAction, saveWhatsappAction, setSendingAction, setStatusAction } from "../../actions";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -19,25 +18,19 @@ export default async function TenantPage({ params }: { params: Promise<{ id: str
   const [tenant] = await admin.db.select().from(tenants).where(eq(tenants.id, id));
   if (!tenant) notFound();
   const detail = await withTenant(admin.db, id, async (tx) => {
-    const [settings] = await tx.select().from(tenantSettings);
-    const [whatsapp] = await tx.select().from(tenantWhatsapp);
-    const sources = await tx.select().from(tenantSources).orderBy(tenantSources.createdAt);
-    const members = await tx.select({ userId: memberships.userId, role: memberships.role, active: memberships.active, email: users.email, name: users.name }).from(memberships).innerJoin(users, eq(users.id, memberships.userId));
-    return { settings, whatsapp, sources, members };
+    // The admin connection can read every business, so each query names this one. Do not rely on the tenant setting alone.
+    const [settings] = await tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, id));
+    const [whatsapp] = await tx.select().from(tenantWhatsapp).where(eq(tenantWhatsapp.tenantId, id));
+    const sources = await tx.select().from(tenantSources).where(eq(tenantSources.tenantId, id)).orderBy(tenantSources.createdAt);
+    return { settings, whatsapp, sources };
   });
-  const { settings, whatsapp, sources, members } = detail;
+  const { settings, whatsapp, sources } = detail;
   const base = (process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
   const hidden = <input type="hidden" name="tenantId" value={id} />;
 
   return (
     <>
-      <PageTitle aside={<Badge tone={statusTone(tenant.status)}>{tenant.status}</Badge>}>{tenant.name}</PageTitle>
-      <p className="-mt-2 mb-4 text-sm">
-        <Link href={`/admin/events?tenant=${id}`} className="underline">Events</Link> · <Link href={`/admin/messages?tenant=${id}`} className="underline">Messages</Link> ·{" "}
-        <Link href={`/admin/feedback?tenant=${id}`} className="underline">Private feedback</Link> · <Link href={`/admin/audit?tenant=${id}`} className="underline">Audit log</Link>
-      </p>
-
-      <Card title="Sending">
+      <Collapsible title="Sending" defaultOpen summary={<Badge tone={settings?.sendingEnabled ? "green" : "amber"}>{settings?.sendingEnabled ? "on" : "off"}</Badge>}>
         <p className="mb-3 text-sm text-gray-600">
           Sending is <strong>{settings?.sendingEnabled ? "on" : "off"}</strong>. While it is off, every new request is saved and held. Turning it on releases the held ones, each after the usual delay.
         </p>
@@ -51,9 +44,9 @@ export default async function TenantPage({ params }: { params: Promise<{ id: str
             <input type="hidden" name="status" value={tenant.status === "active" ? "paused" : "active"} />
           </ActionForm>
         </div>
-      </Card>
+      </Collapsible>
 
-      <Card title="Review settings">
+      <Collapsible title="Review settings" defaultOpen={!settings?.googlePlaceId} summary={settings?.googlePlaceId ? "Place ID set" : <Badge tone="amber">Place ID missing</Badge>}>
         <ActionForm action={saveSettingsAction} submit="Save settings">
           {hidden}
           <label className="block text-sm font-medium">
@@ -68,18 +61,10 @@ export default async function TenantPage({ params }: { params: Promise<{ id: str
             Delay before sending (minutes, 0 to {ADMIN_MAX_DELAY_MINUTES})
             <input name="delayMinutes" type="number" min={0} max={ADMIN_MAX_DELAY_MINUTES} defaultValue={settings?.sendDelayMinutes ?? 120} className={inputClass} />
           </label>
-          <label className="block text-sm font-medium">
-            Language
-            <select name="language" defaultValue={settings?.language ?? "en"} className={inputClass}>
-              <option value="en">English</option>
-              <option value="hi">Hindi</option>
-              <option value="gu">Gujarati</option>
-            </select>
-          </label>
         </ActionForm>
-      </Card>
+      </Collapsible>
 
-      <Card title="WhatsApp sender">
+      <Collapsible title="WhatsApp sender" defaultOpen={whatsapp?.senderMode !== "own"} summary={whatsapp?.senderMode === "own" ? <Badge tone="green">on</Badge> : <Badge tone="amber">not set up</Badge>}>
         <p className="mb-3 text-sm text-gray-600">
           Saved token: {whatsapp?.accessTokenEnc ? <Badge tone="green">stored (hidden)</Badge> : <Badge>none</Badge>}. Leave the token blank to keep it. Template category last seen: {whatsapp?.templateCategory ?? "not seen yet"}.
         </p>
@@ -87,10 +72,9 @@ export default async function TenantPage({ params }: { params: Promise<{ id: str
           {hidden}
           <label className="block text-sm font-medium">
             Mode
-            <select name="mode" defaultValue={whatsapp?.senderMode ?? "disabled"} className={inputClass}>
-              <option value="shared">Shared: CreatPix&apos;s number</option>
-              <option value="own">Own: the business&apos;s number</option>
-              <option value="disabled">Disabled</option>
+            <select name="mode" defaultValue={whatsapp?.senderMode === "own" ? "own" : "disabled"} className={inputClass}>
+              <option value="own">On: send from this business&apos;s own WhatsApp number</option>
+              <option value="disabled">Off</option>
             </select>
           </label>
           <label className="block text-sm font-medium">
@@ -102,24 +86,29 @@ export default async function TenantPage({ params }: { params: Promise<{ id: str
             <input name="alertTemplate" defaultValue={whatsapp?.alertTemplate ?? ""} className={inputClass} placeholder="owner_feedback_alert" />
           </label>
           <label className="block text-sm font-medium">
-            Phone number ID (own number only)
-            <input name="phoneNumberId" defaultValue={whatsapp?.phoneNumberId ?? ""} className={inputClass} inputMode="numeric" />
+            Phone number ID
+            <input name="phoneNumberId" defaultValue={whatsapp?.phoneNumberId ?? ""} className={inputClass} inputMode="numeric" autoComplete="off" />
           </label>
           <label className="block text-sm font-medium">
-            Access token (own number only; blank keeps the saved one)
-            <input name="token" type="password" autoComplete="off" className={inputClass} />
+            Access token (blank keeps the saved one)
+            <input name="token" type="password" autoComplete="new-password" className={inputClass} />
           </label>
         </ActionForm>
-      </Card>
+      </Collapsible>
 
-      <Card title="Sources">
+      <Collapsible title="Sources" summary={`${sources.length} source${sources.length === 1 ? "" : "s"}`}>
+        <p className="mb-3 text-sm text-gray-600">A source that is switched off is locked for the business: its owner sees the matching page with a lock and is told to ask their provider to enable it.</p>
         {sources.map((s) => (
-          <div key={s.id} className="mb-4 rounded-lg border border-gray-200 p-3">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
+          <details key={s.id} className="group mb-3 rounded-lg border border-gray-200 p-3">
+            <summary className="mb-0 flex cursor-pointer list-none flex-wrap items-center gap-2 [&::-webkit-details-marker]:hidden">
+              <span aria-hidden className="text-xs text-gray-400 transition-transform group-open:rotate-90">
+                &#9654;
+              </span>
               <strong className="text-sm">{s.name}</strong>
               <Badge>{s.type}</Badge>
               <Badge tone={s.enabled ? "green" : "amber"}>{s.enabled ? "enabled" : "disabled"}</Badge>
-            </div>
+            </summary>
+            <div className="mt-3" />
             {s.type === "webhook" || s.type === "sheet" ? (
               <p className="mb-2 break-all text-xs text-gray-600">
                 URL: <code>{`${base}/api/w/${s.publicKey}`}</code>
@@ -156,54 +145,32 @@ export default async function TenantPage({ params }: { params: Promise<{ id: str
                 </ActionForm>
               </div>
             ) : null}
-          </div>
+          </details>
         ))}
-      </Card>
+      </Collapsible>
 
-      <Card title="People">
-        <Table head={["Name", "Email", "Role", "Status", ""]} empty="Nobody has joined yet. Invite the owner below.">
-          {members.map((m) => (
-            <tr key={m.userId}>
-              <Cell>{m.name}</Cell>
-              <Cell>{m.email}</Cell>
-              <Cell>{m.role}</Cell>
-              <Cell>
-                <Badge tone={m.active ? "green" : "amber"}>{m.active ? "active" : "disabled"}</Badge>
-              </Cell>
-              <Cell>
-                <div className="flex flex-wrap gap-2">
-                  <ActionForm action={memberActiveAction} submit={m.active ? "Disable" : "Enable"} danger={m.active}>
-                    {hidden}
-                    <input type="hidden" name="userId" value={m.userId} />
-                    <input type="hidden" name="active" value={m.active ? "0" : "1"} />
-                  </ActionForm>
-                  <ActionForm action={resetLinkAction} submit="Reset password link">
-                    {hidden}
-                    <input type="hidden" name="userId" value={m.userId} />
-                  </ActionForm>
-                </div>
-              </Cell>
-            </tr>
-          ))}
-        </Table>
-        <div className="mt-4 border-t border-gray-100 pt-4">
-          <Notice tone="blue">An invite link works once and expires in 3 days. Send it to the person yourself (email or WhatsApp).</Notice>
-          <ActionForm action={inviteAction} submit="Make an invite link">
-            {hidden}
-            <label className="block text-sm font-medium">
-              Email
-              <input name="email" type="email" required className={inputClass} />
-            </label>
-            <label className="block text-sm font-medium">
-              Role
-              <select name="role" className={inputClass}>
-                <option value="owner">Owner (changes settings)</option>
-                <option value="staff">Staff (adds customers, views)</option>
-              </select>
-            </label>
-          </ActionForm>
-        </div>
-      </Card>
+      <Collapsible title="Business name" summary={tenant.name}>
+        <ActionForm action={renameTenantAction} submit="Save name">
+          {hidden}
+          <label className="block text-sm font-medium">
+            Name
+            <input name="name" defaultValue={tenant.name} required minLength={2} maxLength={80} autoComplete="off" className={inputClass} />
+          </label>
+        </ActionForm>
+      </Collapsible>
+
+      <Collapsible title="Delete this business" danger>
+        <p className="mb-3 text-sm text-gray-600">
+          This removes the business with all its customers, requests, messages, feedback, sources and settings, and every person who belongs only to it. It cannot be undone. If you only want to stop it for now, use Pause business instead.
+        </p>
+        <ActionForm action={deleteTenantAction} submit="Delete this business for good" danger>
+          {hidden}
+          <label className="block text-sm font-medium">
+            Type the business name to confirm: <strong>{tenant.name}</strong>
+            <input name="typedName" required autoComplete="off" className={inputClass} />
+          </label>
+        </ActionForm>
+      </Collapsible>
       <p className="text-xs text-gray-500">Created {when(tenant.createdAt)}.</p>
     </>
   );

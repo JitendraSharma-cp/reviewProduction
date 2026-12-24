@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import type { ActionState } from "@/components/ActionForm";
-import { adminActor, createTenant, inviteMember, resetLinkFor, rotateSourceSecret, saveSource, saveWhatsapp, setMemberActive, setTenantStatus } from "@/lib/admin/tenants";
+import { adminActor, createTenant, deleteTenant, deleteUser, inviteMember, inviteSuperAdmin, renameTenant, resetLinkFor, rotateSourceSecret, saveSource, saveWhatsapp, setMemberActive, setTenantStatus } from "@/lib/admin/tenants";
 import { replayStoredEvent } from "@/lib/admin/replay";
 import { requireAdmin } from "@/lib/auth/session";
 import { getAdminPool } from "@/lib/db/app";
@@ -39,7 +40,7 @@ export async function createTenantAction(_: ActionState, form: FormData): Promis
 export async function saveSettingsAction(_: ActionState, form: FormData): Promise<ActionState> {
   const admin = await requireAdmin();
   try {
-    const result = await saveSettings(admin.db, tenantOf(form), { placeId: text(form, "placeId"), ownerPhone: text(form, "ownerPhone"), delayMinutes: text(form, "delayMinutes"), language: text(form, "language") || "en" }, adminActor(admin.userId), { maxDelayMinutes: ADMIN_MAX_DELAY_MINUTES });
+    const result = await saveSettings(admin.db, tenantOf(form), { placeId: text(form, "placeId"), ownerPhone: text(form, "ownerPhone"), delayMinutes: text(form, "delayMinutes") }, adminActor(admin.userId), { maxDelayMinutes: ADMIN_MAX_DELAY_MINUTES });
     revalidatePath(`/admin/tenants/${text(form, "tenantId")}`);
     return result.ok ? { message: "Settings saved." } : { error: result.error };
   } catch (error) {
@@ -149,11 +150,58 @@ export async function memberActiveAction(_: ActionState, form: FormData): Promis
   }
 }
 
+export async function renameTenantAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await renameTenant(admin.db, tenantOf(form), text(form, "name"), adminActor(admin.userId));
+    revalidatePath("/admin", "layout");
+    return result.ok ? { message: "Name saved." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteTenantAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  let result;
+  try {
+    result = await deleteTenant(admin.db, tenantOf(form), text(form, "typedName"), adminActor(admin.userId));
+  } catch (error) {
+    return fail(error);
+  }
+  if (!result.ok) return { error: result.error };
+  revalidatePath("/admin", "layout");
+  redirect("/admin/tenants");
+}
+
+export async function deleteUserAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const tenantId = text(form, "tenantId");
+    const result = await deleteUser(admin.db, text(form, "userId"), admin.userId, UUID.test(tenantId) ? tenantId : undefined);
+    revalidatePath("/admin", "layout");
+    return result.ok ? { message: "Person deleted." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function inviteSuperAdminAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await inviteSuperAdmin(admin.db, text(form, "email"), admin.userId);
+    if (!result.ok) return { error: result.error };
+    return { message: `Invite made. It works once and expires ${result.expiresAt.toLocaleDateString("en-GB")}. Send it to ${text(form, "email")} yourself.`, reveal: [{ label: "Invite link", value: result.url }] };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function replayAction(_: ActionState, form: FormData): Promise<ActionState> {
   const admin = await requireAdmin();
   try {
     const result = await replayStoredEvent(admin.db, tenantOf(form), text(form, "eventId"), adminActor(admin.userId));
-    revalidatePath("/admin/events");
+    revalidatePath(`/admin/tenants/${text(form, "tenantId")}/events`);
     if (!result) return { error: "That event or its source no longer exists." };
     return { message: `Replayed: ${result.outcome}${"reason" in result ? ` (${result.reason})` : ""}.` };
   } catch (error) {

@@ -154,15 +154,14 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
 
   it("settings: the owner's delay limit is tighter than the admin's, and bad values are refused with a reason", async () => {
     const { tenantId } = await make("settings");
-    const good = { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "9811122233", delayMinutes: 30, language: "hi" };
+    const good = { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "9811122233", delayMinutes: 30 };
     expect(await saveSettings(t.db, tenantId, good, "user:o", { maxDelayMinutes: OWNER_MAX_DELAY_MINUTES })).toEqual({ ok: true });
-    expect(await one("select google_place_id, owner_alert_phone, send_delay_minutes, language from tenant_settings where tenant_id = $1", [tenantId])).toEqual({ google_place_id: "ChIJk-6QF66bXjkRJhE1lPArl4U", owner_alert_phone: "919811122233", send_delay_minutes: 30, language: "hi" });
+    expect(await one("select google_place_id, owner_alert_phone, send_delay_minutes from tenant_settings where tenant_id = $1", [tenantId])).toEqual({ google_place_id: "ChIJk-6QF66bXjkRJhE1lPArl4U", owner_alert_phone: "919811122233", send_delay_minutes: 30 });
     expect(await saveSettings(t.db, tenantId, { ...good, delayMinutes: OWNER_MAX_DELAY_MINUTES + 1 }, "user:o", { maxDelayMinutes: OWNER_MAX_DELAY_MINUTES })).toMatchObject({ ok: false, error: expect.stringContaining("at most") });
     expect(await saveSettings(admin(), tenantId, { ...good, delayMinutes: OWNER_MAX_DELAY_MINUTES + 1 }, actor, { maxDelayMinutes: ADMIN_MAX_DELAY_MINUTES })).toEqual({ ok: true });
     expect(await saveSettings(t.db, tenantId, { ...good, ownerPhone: "12" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false, error: expect.stringContaining("WhatsApp") });
     expect(await saveSettings(t.db, tenantId, { ...good, placeId: "no good!" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false, error: expect.stringContaining("Place ID") });
     expect(await saveSettings(t.db, tenantId, { ...good, delayMinutes: "abc" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false });
-    expect(await saveSettings(t.db, tenantId, { ...good, language: "xx" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false });
   });
 
   it("sending: cannot be turned on without a Place ID; turning it on releases held requests once, off holds nothing back", async () => {
@@ -171,7 +170,7 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
     expect(await setSending(t.db, tenantId, true, "user:o")).toMatchObject({ ok: false, error: expect.stringContaining("Place ID") });
     expect((await one("select sending_enabled from tenant_settings where tenant_id = $1", [tenantId])).sending_enabled).toBe(false);
 
-    await saveSettings(t.db, tenantId, { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "", delayMinutes: 5, language: "en" }, "user:o", { maxDelayMinutes: 100 });
+    await saveSettings(t.db, tenantId, { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "", delayMinutes: 5 }, "user:o", { maxDelayMinutes: 100 });
     expect(await setSending(t.db, tenantId, true, "user:o")).toEqual({ ok: true, released: 1 });
     expect((await one("select status from review_requests where id = $1", [held.requestId])).status).toBe("scheduled");
     expect((await one("select count(*)::int as n from jobs where tenant_id = $1 and type = 'send_request'", [tenantId])).n).toBe(1);
@@ -184,7 +183,9 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
     const { tenantId } = await make("whatsapp");
     expect(await saveWhatsapp(admin(), tenantId, { mode: "own", phoneNumberId: "12345", clientTemplate: "review_buttons", alertTemplate: "", token: "" }, actor)).toMatchObject({ ok: false, error: expect.stringContaining("token") });
     expect(await saveWhatsapp(admin(), tenantId, { mode: "own", phoneNumberId: "", token: "abc" }, actor)).toMatchObject({ ok: false, error: expect.stringContaining("phone number ID") });
-    expect(await saveWhatsapp(admin(), tenantId, { mode: "shared", clientTemplate: "Bad Name!" }, actor)).toMatchObject({ ok: false });
+    expect(await saveWhatsapp(admin(), tenantId, { mode: "own", phoneNumberId: "12345", clientTemplate: "Bad Name!", token: "abc" }, actor)).toMatchObject({ ok: false });
+    // There is no shared CreatPix number any more: only "own" and "disabled" are accepted.
+    expect(await saveWhatsapp(admin(), tenantId, { mode: "shared", clientTemplate: "review_buttons" }, actor)).toMatchObject({ ok: false });
 
     expect(await saveWhatsapp(admin(), tenantId, { mode: "own", phoneNumberId: "12345", clientTemplate: "review_buttons", alertTemplate: "owner_alert", token: "EAAB-secret-token" }, actor)).toEqual({ ok: true });
     const row = await one("select access_token_enc, phone_number_id, sender_mode, client_template, alert_template from tenant_whatsapp where tenant_id = $1", [tenantId]);
@@ -194,7 +195,7 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
 
     expect(await saveWhatsapp(admin(), tenantId, { mode: "own", phoneNumberId: "12345", clientTemplate: "review_buttons", token: "" }, actor)).toEqual({ ok: true });
     expect((await one("select access_token_enc from tenant_whatsapp where tenant_id = $1", [tenantId])).access_token_enc).toBe(row.access_token_enc);
-    await saveWhatsapp(admin(), tenantId, { mode: "shared", clientTemplate: "review_buttons" }, actor);
+    await saveWhatsapp(admin(), tenantId, { mode: "disabled", clientTemplate: "review_buttons" }, actor);
     expect(await one("select access_token_enc, phone_number_id from tenant_whatsapp where tenant_id = $1", [tenantId])).toEqual({ access_token_enc: null, phone_number_id: null });
     const log = JSON.stringify((await t.owner.query("select after from audit_log where tenant_id = $1", [tenantId])).rows);
     expect(log).not.toContain("EAAB-secret-token");

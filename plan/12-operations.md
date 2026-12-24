@@ -18,7 +18,7 @@ of them with comments. Never paste real values into chat, tickets or the reposit
 | `APP_BASE_URL` | login cookies, invite links, QR codes | The public address, no trailing slash. |
 | `MASTER_KEY` | tenants with their own WhatsApp number | 32 bytes, base64. **Losing it makes stored tenant tokens unreadable.** Store a copy outside the database. |
 | `TICK_SECRET` | the job tick | 16+ characters. |
-| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_API_VERSION`, `WA_TEMPLATE_CLIENT_BUTTONS`, `WA_TEMPLATE_OWNER_ALERT` | sending through CreatPix's number | See section 2. |
+| `WHATSAPP_API_VERSION` | the WhatsApp API version (default v25.0) | Each business has its own phone number ID, token and template names, set in the admin dashboard. There is no platform-wide number. |
 | `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | Meta's webhook | See section 2. |
 | `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | the public QR form | Without the secret the form answers 503 in production. |
 | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | AI summary | Optional. Without a key the rule-based summary is used. |
@@ -40,7 +40,7 @@ Add `NEXT_PUBLIC_*` values before the first build: they are baked in at build ti
    Subscribe to `messages`. `WHATSAPP_APP_SECRET` is the app's secret from the app settings; every POST is rejected without a valid
    `X-Hub-Signature-256`. This is how delivery status and STOP replies reach the app.
 3. **Test first:** run `npm run tenant:whatsapp` and `npm run tenant:sending` for one tenant, send to your own number, and check
-   the status moves sent, delivered, read in `/admin/messages`.
+   the status moves sent, delivered, read in the business's **Messages** tab (Businesses, pick the business).
 4. **Start in parallel, they take days:** business verification and, for per-client numbers, Tech Provider App Review (see `07`).
 
 ## 3. The job tick (cron-job.org)
@@ -63,8 +63,8 @@ Delayed sends and retries only run when something calls the tick.
 | Are delayed sends going out | Monitor `GET /api/health/ticks`: 200 while the last tick was under 10 minutes ago, **503 when not**. The super admin overview shows the same as a red banner. |
 | Errors | Set `SENTRY_DSN` (Sentry free plan, one project). The app sends the message, error type and a short stack with digits and addresses masked, plus tenant, request and job ids. Check that the first real error appears in Sentry: this was written to Sentry's public envelope format and **not tested against a live project**. |
 | Logs | One JSON line per event on stdout (Vercel Logs). Values under keys like token, phone, email, message are replaced by `[redacted]`. Search by `tenantId`, `requestId`, `jobId`. |
-| Failed or unknown sends | `/admin/messages` filtered by status, and `/admin/jobs`. An "unknown" send is one where Meta's answer was lost: it is **never retried automatically** (to avoid a double message). Check Meta's dashboard; there is no resend button yet, so if the message never arrived, contact the customer another way. |
-| Held events | `/admin/events` shows webhook events that were stored but not processed; **Replay** re-runs one after fixing the mapping. |
+| Failed or unknown sends | the business's **Messages** tab filtered by status, and its **Jobs** tab. An "unknown" send is one where Meta's answer was lost: it is **never retried automatically** (to avoid a double message). Check Meta's dashboard; there is no resend button yet, so if the message never arrived, contact the customer another way. |
+| Held events | the business's **Events** tab shows webhook events that were stored but not processed; **Replay** re-runs one after fixing the mapping. |
 
 ## 5. Backups and the restore drill
 

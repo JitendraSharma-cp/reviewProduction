@@ -36,14 +36,6 @@ export default async function Settings() {
             Wait before sending (minutes, 0 to {OWNER_MAX_DELAY_MINUTES})
             <input name="delayMinutes" type="number" min={0} max={OWNER_MAX_DELAY_MINUTES} defaultValue={setup.delayMinutes} className={inputClass} />
           </label>
-          <label className="block text-sm font-medium">
-            Language
-            <select name="language" defaultValue={setup.language} className={inputClass}>
-              <option value="en">English</option>
-              <option value="hi">Hindi</option>
-              <option value="gu">Gujarati</option>
-            </select>
-          </label>
         </ActionForm>
       </Card>
     </>

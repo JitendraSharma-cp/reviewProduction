@@ -1,6 +1,7 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
+import { log } from "@/lib/log";
 import { createInvite, type Role } from "@/lib/auth/invites";
 import { encryptSecret, CURRENT_KEY_VERSION } from "@/lib/crypto/secrets";
 import { memberships, tenants, tenantSettings, tenantSources, tenantWhatsapp, users } from "@/lib/db/schema";
@@ -33,8 +34,72 @@ export async function setTenantStatus(db: Db, tenantId: string, status: "active"
   await withTenant(db, tenantId, (tx) => audit(tx, tenantId, actor, `tenant.${status === "paused" ? "paused" : "resumed"}`, "tenant", tenantId));
 }
 
+/** Renames a business. */
+export async function renameTenant(db: Db, tenantId: string, name: string, actor: string): Promise<SaveResult> {
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (clean.length < 2 || clean.length > 80) return { ok: false, error: "Give the business a name of 2 to 80 characters." };
+  const rows = await db.update(tenants).set({ name: clean }).where(eq(tenants.id, tenantId)).returning({ id: tenants.id });
+  if (!rows.length) return { ok: false, error: "No such business." };
+  await withTenant(db, tenantId, (tx) => audit(tx, tenantId, actor, "tenant.renamed", "tenant", tenantId, { name: clean }));
+  return { ok: true };
+}
+
+/**
+ * Deletes a business and everything it owns, and the people who belonged only to it. It cannot be undone. The caller must
+ * pass the business's exact name, so a stray click or a stale page cannot remove the wrong one.
+ */
+export async function deleteTenant(db: Db, tenantId: string, typedName: string, actor: string): Promise<SaveResult> {
+  const [tenant] = await db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId));
+  if (!tenant) return { ok: false, error: "No such business." };
+  if (typedName.trim() !== tenant.name) return { ok: false, error: "The name you typed does not match. Nothing was deleted." };
+  const result = await db.execute(sql`select admin_delete_tenant(${tenantId}::uuid) as n`);
+  if (Number((result.rows[0] as { n: number } | undefined)?.n ?? 0) === 0) return { ok: false, error: "No such business." };
+  // The business's own audit entries are gone with it, so the record of this deletion goes to the log.
+  log("warn", "tenant deleted", { actor, tenantId, name: tenant.name });
+  return { ok: true };
+}
+
+/** Deletes one person's account everywhere. Refuses to delete yourself or the last super admin. */
+export async function deleteUser(db: Db, userId: string, actorUserId: string, tenantId?: string): Promise<SaveResult> {
+  const actor = adminActor(actorUserId);
+  if (tenantId) await withTenant(db, tenantId, (tx) => audit(tx, tenantId, actor, "member.deleted", "user", userId));
+  try {
+    const result = await db.execute(sql`select admin_delete_user(${userId}, ${actorUserId}) as email`);
+    if (!(result.rows[0] as { email: string | null } | undefined)?.email) return { ok: false, error: "That person no longer exists." };
+  } catch (error) {
+    // The driver wraps the database's own message ("Failed query") around the one written in the function.
+    const cause = error instanceof Error ? (error.cause as { message?: string } | undefined)?.message : undefined;
+    const message = cause ?? (error instanceof Error ? error.message : "");
+    if (/own account|last super admin/.test(message)) return { ok: false, error: message.replace(/^error: /i, "") };
+    throw error;
+  }
+  log("warn", "user deleted", { actor, userId, tenantId: tenantId ?? null });
+  return { ok: true };
+}
+
+/** Everyone with a super admin membership, and every other person with the business they belong to. */
+export async function listPeople(db: Db) {
+  return db
+    .select({ userId: users.id, name: users.name, email: users.email, role: memberships.role, active: memberships.active, tenantId: memberships.tenantId, tenantName: tenants.name })
+    .from(memberships)
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .leftJoin(tenants, eq(tenants.id, memberships.tenantId))
+    .orderBy(memberships.role, users.email);
+}
+
+/** A link for another super admin. It works once and expires in 3 days. */
+export async function inviteSuperAdmin(db: Db, email: string, actorUserId: string): Promise<{ ok: true; url: string; expiresAt: Date } | { ok: false; error: string }> {
+  const parsed = z.string().trim().toLowerCase().email().max(200).safeParse(email);
+  if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
+  const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, parsed.data));
+  if (existing) return { ok: false, error: "That email already has an account." };
+  const made = await createInvite(db, { kind: "invite", email: parsed.data, role: "super_admin", tenantId: null, createdBy: adminActor(actorUserId) });
+  log("info", "super admin invited", { actor: adminActor(actorUserId) });
+  return { ok: true, url: made.url, expiresAt: made.expiresAt };
+}
+
 const whatsappInput = z.object({
-  mode: z.enum(["shared", "own", "disabled"]),
+  mode: z.enum(["own", "disabled"]),
   clientTemplate: z.string().trim().max(512).regex(/^[a-z0-9_]*$/, "Template names use lowercase letters, digits and underscores.").default(""),
   alertTemplate: z.string().trim().max(512).regex(/^[a-z0-9_]*$/, "Template names use lowercase letters, digits and underscores.").default(""),
   phoneNumberId: z.string().trim().regex(/^\d*$/, "The phone number ID is digits only.").max(30).default(""),
@@ -48,7 +113,7 @@ export async function saveWhatsapp(db: Db, tenantId: string, raw: unknown, actor
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const v = parsed.data;
 
-  const existing = await withTenant(db, tenantId, async (tx) => (await tx.select({ enc: tenantWhatsapp.accessTokenEnc }).from(tenantWhatsapp))[0]);
+  const existing = await withTenant(db, tenantId, async (tx) => (await tx.select({ enc: tenantWhatsapp.accessTokenEnc }).from(tenantWhatsapp).where(eq(tenantWhatsapp.tenantId, tenantId)))[0]);
   if (v.mode === "own") {
     if (!v.phoneNumberId) return { ok: false, error: "Own-number mode needs the phone number ID." };
     if (!v.token && !existing?.enc) return { ok: false, error: "Own-number mode needs the access token." };
@@ -71,7 +136,7 @@ export async function rotateSourceSecret(db: Db, tenantId: string, sourceId: str
     const [source] = await tx
       .update(tenantSources)
       .set({ secretHash: creds.secretHash })
-      .where(and(eq(tenantSources.id, sourceId), inArray(tenantSources.type, ["webhook", "sheet"])))
+      .where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.id, sourceId), inArray(tenantSources.type, ["webhook", "sheet"])))
       .returning({ publicKey: tenantSources.publicKey });
     if (!source) return null;
     await audit(tx, tenantId, actor, "source.secret_rotated", "tenant_source", sourceId);
@@ -94,7 +159,7 @@ export async function saveSource(db: Db, tenantId: string, sourceId: string, raw
   for (const key of Object.keys(v.fieldMapping)) if (!allowedFields.has(key)) return { ok: false, error: `Unknown field "${key}" in the mapping.` };
 
   const changed = await withTenant(db, tenantId, async (tx) => {
-    const rows = await tx.update(tenantSources).set({ enabled: v.enabled, defaultCountry: v.defaultCountry, fieldMapping: v.fieldMapping, triggerRule: v.triggerRule }).where(eq(tenantSources.id, sourceId)).returning({ id: tenantSources.id });
+    const rows = await tx.update(tenantSources).set({ enabled: v.enabled, defaultCountry: v.defaultCountry, fieldMapping: v.fieldMapping, triggerRule: v.triggerRule }).where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.id, sourceId))).returning({ id: tenantSources.id });
     if (rows.length) await audit(tx, tenantId, actor, "source.updated", "tenant_source", sourceId, { enabled: v.enabled, defaultCountry: v.defaultCountry, mapping: v.fieldMapping, trigger: v.triggerRule });
     return rows.length;
   });
@@ -118,7 +183,7 @@ export async function inviteMember(db: Db, tenantId: string, raw: unknown, actor
 /** A link that lets an existing member of this business choose a new password. */
 export async function resetLinkFor(db: Db, tenantId: string, userId: string, actor: string): Promise<{ ok: true; url: string; expiresAt: Date } | { ok: false; error: string }> {
   const member = await withTenant(db, tenantId, async (tx) => {
-    const [row] = await tx.select({ userId: memberships.userId, role: memberships.role }).from(memberships).where(eq(memberships.userId, userId));
+    const [row] = await tx.select({ userId: memberships.userId, role: memberships.role }).from(memberships).where(and(eq(memberships.tenantId, tenantId), eq(memberships.userId, userId)));
     return row;
   });
   if (!member) return { ok: false, error: "That person is not a member of this business." };
@@ -134,7 +199,7 @@ export async function resetLinkFor(db: Db, tenantId: string, userId: string, act
 
 export async function setMemberActive(db: Db, tenantId: string, userId: string, active: boolean, actor: string): Promise<void> {
   await withTenant(db, tenantId, async (tx) => {
-    const rows = await tx.update(memberships).set({ active }).where(eq(memberships.userId, userId)).returning({ id: memberships.id });
+    const rows = await tx.update(memberships).set({ active }).where(and(eq(memberships.tenantId, tenantId), eq(memberships.userId, userId))).returning({ id: memberships.id });
     if (rows.length) await audit(tx, tenantId, actor, active ? "member.enabled" : "member.disabled", "user", userId);
   });
 }

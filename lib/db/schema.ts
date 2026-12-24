@@ -55,7 +55,6 @@ export const tenantSettings = pgTable("tenant_settings", {
     .references(() => tenants.id, { onDelete: "cascade" }),
   googlePlaceId: text("google_place_id"),
   sendDelayMinutes: integer("send_delay_minutes").notNull().default(120),
-  language: text("language").notNull().default("en"),
   // Who collects the customer's consent: "client_collects" until the product collects it itself.
   consentMode: text("consent_mode").notNull().default("client_collects"),
   ownerAlertPhone: text("owner_alert_phone"),

@@ -5,10 +5,7 @@ import { loadEnv } from "../lib/env";
 
 // Sets how a tenant sends WhatsApp messages. Run as the table owner.
 //
-//   npm run tenant:whatsapp -- --tenant <id> --mode shared [--template NAME] [--alert-template NAME]
-//       Use CreatPix's own number (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN in .env).
-//
-//   TENANT_WA_TOKEN=... npm run tenant:whatsapp -- --tenant <id> --mode own --phone-number-id 123 --template NAME
+//   TENANT_WA_TOKEN=... npm run tenant:whatsapp -- --tenant <id> --mode own --phone-number-id 123 --template NAME [--alert-template NAME]
 //       The tenant's own number. The token is read from the TENANT_WA_TOKEN environment variable, never from an argument
 //       (arguments end up in shell history), encrypted, and never shown again.
 //
@@ -23,7 +20,7 @@ const option = (name: string) => {
 async function main() {
   const tenantId = option("tenant");
   const mode = option("mode");
-  if (!tenantId || !["shared", "own", "disabled"].includes(mode ?? "")) throw new Error("Usage: --tenant <id> --mode shared|own|disabled [--template NAME] [--phone-number-id N]");
+  if (!tenantId || !["own", "disabled"].includes(mode ?? "")) throw new Error("Usage: --tenant <id> --mode own|disabled [--template NAME] [--phone-number-id N]");
   const template = option("template") ?? null;
   const alertTemplate = option("alert-template") ?? null;
   const phoneNumberId = option("phone-number-id") ?? null;

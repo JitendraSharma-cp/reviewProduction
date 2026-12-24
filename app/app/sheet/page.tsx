@@ -1,12 +1,20 @@
 import { ActionForm } from "@/components/ActionForm";
-import { Card, Notice, PageTitle } from "@/components/ui";
+import { Card, Locked, Notice, PageTitle } from "@/components/ui";
 import { requireTenantUser } from "@/lib/auth/session";
-import { baseUrl } from "@/lib/dashboard/context";
+import { baseUrl, featureAccess } from "@/lib/dashboard/context";
 import { sheetSource, webhookUrl } from "@/lib/dashboard/sheet";
 import { connectSheetAction } from "../actions";
 
 export default async function Sheet() {
   const user = await requireTenantUser({ owner: true });
+  if (!(await featureAccess(user.db, user.tenantId)).sheet) {
+    return (
+      <>
+        <PageTitle>Google Sheet</PageTitle>
+        <Locked what="The Google Sheet connection" />
+      </>
+    );
+  }
   const source = await sheetSource(user.db, user.tenantId);
   return (
     <>

@@ -46,6 +46,9 @@ export async function ensureDefaultSources(owner: Queryable, tenantId: string): 
   return { created, webhookSecret, webhookKey };
 }
 
+/** What a business sees when it uses a feature the super admin has turned off. */
+export const LOCKED_MESSAGE = "This is locked for your business. Ask your provider to enable it.";
+
 /** A tenant's own source of a given kind, read as the tenant. */
 export async function loadTenantSource(db: Db, tenantId: string, type: "quick_add" | "csv" | "qr_form"): Promise<IntakeSource> {
   const [row] = await withTenant(db, tenantId, (tx) =>
@@ -55,7 +58,7 @@ export async function loadTenantSource(db: Db, tenantId: string, type: "quick_ad
       .where(and(eq(tenantSources.type, type), eq(tenantSources.enabled, true)))
       .limit(1)
   );
-  if (!row) throw new Error(`This tenant has no ${type} source`);
+  if (!row) throw new Error(LOCKED_MESSAGE);
   return {
     sourceId: row.id,
     tenantId,

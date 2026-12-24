@@ -40,7 +40,7 @@ describe.skipIf(!dbReady)("sending a request", () => {
 
   beforeAll(() => {
     t = openTestDb();
-    setEnv({ MASTER_KEY: master.toString("base64"), WHATSAPP_PHONE_NUMBER_ID: "9990001111", WHATSAPP_ACCESS_TOKEN: "platform-token", WA_TEMPLATE_CLIENT_BUTTONS: "default_tpl" });
+    setEnv({ MASTER_KEY: master.toString("base64") });
   });
   beforeEach(() => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -74,18 +74,18 @@ describe.skipIf(!dbReady)("sending a request", () => {
       await tick(tenantId, client);
 
       expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({ phoneNumberId: "9990001111", token: "platform-token", to: r.phone, template: "review_buttons", bodyParams: ["Asha Shah", "Hair colour"], buttonParams: [r.token, r.token] });
+      expect(calls[0]).toMatchObject({ phoneNumberId: "5550001111", token: "tenant-own-token", to: r.phone, template: "review_buttons", bodyParams: ["Asha Shah", "Hair colour"], buttonParams: [r.token, r.token] });
       expect(await request(r.requestId)).toBe("sent");
       expect(await sends(r.requestId)).toEqual([{ send_key: `req:${r.requestId}:1`, status: "sent", provider_message_id: "wamid.AAA", error: null, template: "review_buttons" }]);
       expect((await jobOf(r.requestId)).status).toBe("done");
     });
 
-    it("uses the business name when the service is unknown, and the default template when the tenant has none", async () => {
-      const tenantId = await seedTenant(t, "defaults", { template: null });
+    it("uses the business name when the service is unknown", async () => {
+      const tenantId = await seedTenant(t, "defaults");
       const r = await seedRequest(t, tenantId, { service: null });
       const { client, calls } = fakeClient(sentOk());
       await tick(tenantId, client);
-      expect(calls[0].template).toBe("default_tpl");
+      expect(calls[0].template).toBe("review_buttons");
       expect(calls[0].bodyParams[1]).toMatch(/^p5-test defaults/);
       expect(await request(r.requestId)).toBe("sent");
     });
@@ -172,19 +172,23 @@ describe.skipIf(!dbReady)("sending a request", () => {
       }
     });
 
-    it("holds it when the shared number is not configured on the platform", async () => {
-      const tenantId = await seedTenant(t, "no-platform");
+    it("holds it when the business has no message template of its own", async () => {
+      const tenantId = await seedTenant(t, "no-template", { template: null });
       const r = await seedRequest(t, tenantId);
-      const keep = process.env.WHATSAPP_ACCESS_TOKEN;
-      delete process.env.WHATSAPP_ACCESS_TOKEN;
-      try {
-        const { client, calls } = fakeClient(sentOk());
-        await tick(tenantId, client);
-        expect(calls).toHaveLength(0);
-        expect(await request(r.requestId)).toBe("held");
-      } finally {
-        process.env.WHATSAPP_ACCESS_TOKEN = keep;
-      }
+      const { client, calls } = fakeClient(sentOk());
+      await tick(tenantId, client);
+      expect(calls).toHaveLength(0);
+      expect(await request(r.requestId)).toBe("held");
+    });
+
+    it("holds it for a business still marked with the removed shared CreatPix number, and never uses a platform number", async () => {
+      const tenantId = await seedTenant(t, "legacy-shared", { mode: "none" });
+      await t.owner.query("insert into tenant_whatsapp (tenant_id, sender_mode, client_template) values ($1, 'shared', 'review_buttons')", [tenantId]);
+      const r = await seedRequest(t, tenantId);
+      const { client, calls } = fakeClient(sentOk());
+      await tick(tenantId, client);
+      expect(calls).toHaveLength(0);
+      expect(await request(r.requestId)).toBe("held");
     });
 
     it("never touches a request that belongs to another business", async () => {

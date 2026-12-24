@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 export interface NavItem {
   href: string;
   label: string;
+  /** Switched off for this business: shown with a lock, and its page explains how to get it. */
+  locked?: boolean;
 }
 
 /** The top bar shared by both dashboards. */
@@ -17,6 +19,12 @@ export function Shell({ title, items, who, children }: { title: string; items: N
             {items.map((item) => (
               <Link key={item.href} href={item.href} className="text-gray-700 hover:text-gray-950 hover:underline">
                 {item.label}
+                {item.locked ? (
+                  <span className="ml-1 text-xs text-gray-400" title="Locked: ask your provider to enable it">
+                    <span aria-hidden>&#128274;</span>
+                    <span className="sr-only"> (locked)</span>
+                  </span>
+                ) : null}
               </Link>
             ))}
           </nav>

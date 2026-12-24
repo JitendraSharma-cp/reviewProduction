@@ -250,6 +250,7 @@ export async function adminFeedback(db: Db, page: number, tenantId?: string): Pr
 
 export interface JobRow {
   id: string;
+  tenantId: string;
   tenant: string;
   type: string;
   status: string;
@@ -262,10 +263,22 @@ export interface JobRow {
 export async function adminProblemJobs(db: Db): Promise<JobRow[]> {
   return rowsOf<JobRow>(
     await db.execute(sql`
-      select j.id, t.name as tenant, j.type, j.status, j.attempts, j.last_error as error, j.run_at as "runAt"
+      select j.id, j.tenant_id as "tenantId", t.name as tenant, j.type, j.status, j.attempts, j.last_error as error, j.run_at as "runAt"
       from jobs j join tenants t on t.id = j.tenant_id
       where j.status = 'failed' or (j.status = 'pending' and j.run_at < now() - interval '5 minutes')
       order by j.run_at desc limit 100`)
+  );
+}
+
+/** The latest jobs of one business, newest first, whatever their state. */
+export async function adminTenantJobs(db: Db, tenantId: string): Promise<JobRow[]> {
+  if (!isId(tenantId)) return [];
+  return rowsOf<JobRow>(
+    await db.execute(sql`
+      select j.id, j.tenant_id as "tenantId", t.name as tenant, j.type, j.status, j.attempts, j.last_error as error, j.run_at as "runAt"
+      from jobs j join tenants t on t.id = j.tenant_id
+      where j.tenant_id = ${tenantId}
+      order by j.run_at desc limit 50`)
   );
 }
 

@@ -1,10 +1,19 @@
 import { ActionForm } from "@/components/ActionForm";
-import { Card, inputClass, PageTitle } from "@/components/ui";
+import { Card, inputClass, Locked, PageTitle } from "@/components/ui";
 import { requireTenantUser } from "@/lib/auth/session";
+import { featureAccess } from "@/lib/dashboard/context";
 import { quickAddAction } from "../actions";
 
 export default async function Add() {
-  await requireTenantUser();
+  const user = await requireTenantUser();
+  if (!(await featureAccess(user.db, user.tenantId)).quick_add) {
+    return (
+      <>
+        <PageTitle>Add a customer</PageTitle>
+        <Locked what="Adding customers by hand" />
+      </>
+    );
+  }
   return (
     <>
       <PageTitle>Add a customer</PageTitle>

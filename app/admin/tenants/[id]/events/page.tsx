@@ -1,30 +1,29 @@
 import { ActionForm } from "@/components/ActionForm";
 import { StatusFilter } from "@/components/Filters";
-import { Badge, Card, Cell, PageTitle, Pagination, pageParam, statusTone, Table, when } from "@/components/ui";
+import { Badge, Card, Cell, Pagination, pageParam, statusTone, Table, when } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { adminEvents, PAGE_SIZE } from "@/lib/dashboard/queries";
-import { replayAction } from "../actions";
+import { replayAction } from "../../../actions";
 
 const STATUSES = ["received", "processed", "failed", "duplicate", "held", "ignored"];
 
-export default async function Events({ searchParams }: { searchParams: Promise<{ page?: string; tenant?: string; status?: string }> }) {
+export default async function Events({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string; status?: string }> }) {
   const admin = await requireAdmin();
-  const { page: rawPage, tenant, status } = await searchParams;
+  const { id } = await params;
+  const { page: rawPage, status } = await searchParams;
   const page = pageParam(rawPage);
-  const data = await adminEvents(admin.db, page, tenant, status);
-  const params = { tenant, status };
-  const href = (p: number) => `/admin/events?${new URLSearchParams({ ...(tenant ? { tenant } : {}), ...(status ? { status } : {}), page: String(p) })}`;
+  const data = await adminEvents(admin.db, page, id, status);
+  const base = `/admin/tenants/${id}/events`;
+  const href = (p: number) => `${base}?${new URLSearchParams({ ...(status ? { status } : {}), page: String(p) })}`;
   return (
     <>
-      <PageTitle>Events</PageTitle>
-      <p className="-mt-2 mb-3 text-sm text-gray-600">Every call from a webhook, sheet, import or form, stored as received. Replay reprocesses one with the source&apos;s current mapping.</p>
-      <StatusFilter base="/admin/events" params={params} options={STATUSES} />
+      <p className="mb-3 text-sm text-gray-600">Every call from a webhook, sheet, import or form, stored as received. Replay reprocesses one with the source&apos;s current mapping.</p>
+      <StatusFilter base={base} params={{ status }} options={STATUSES} />
       <Card>
-        <Table head={["Received", "Business", "Source", "Event ID", "Status", "Error", ""]} empty="No events.">
+        <Table head={["Received", "Source", "Event ID", "Status", "Error", ""]} empty="No events.">
           {data.rows.map((e) => (
             <tr key={e.id}>
               <Cell>{when(e.receivedAt)}</Cell>
-              <Cell>{e.tenant}</Cell>
               <Cell>{e.source}</Cell>
               <Cell className="max-w-[10rem] truncate">{e.externalId}</Cell>
               <Cell>
@@ -34,7 +33,7 @@ export default async function Events({ searchParams }: { searchParams: Promise<{
               <Cell>
                 {["failed", "received", "held", "ignored"].includes(e.status) ? (
                   <ActionForm action={replayAction} submit="Replay">
-                    <input type="hidden" name="tenantId" value={e.tenantId} />
+                    <input type="hidden" name="tenantId" value={id} />
                     <input type="hidden" name="eventId" value={e.id} />
                   </ActionForm>
                 ) : null}

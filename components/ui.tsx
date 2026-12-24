@@ -30,6 +30,38 @@ export function Card({ title, children, aside }: { title?: string; children: Rea
   );
 }
 
+/** What a page shows in place of a feature the super admin has turned off for this business. */
+export function Locked({ what }: { what: string }) {
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-6 text-center">
+      <p aria-hidden className="text-3xl">
+        &#128274;
+      </p>
+      <p className="mt-2 font-medium">{what} is locked for your business</p>
+      <p className="mt-1 text-sm text-gray-600">Ask your provider to enable it, and it will appear here.</p>
+    </div>
+  );
+}
+
+/**
+ * A card that opens and closes (a native details element, so it works without script and from the keyboard). `summary` is a
+ * short line that stays visible when it is closed, such as "Sending is off".
+ */
+export function Collapsible({ title, summary, defaultOpen = false, danger = false, children }: { title: string; summary?: ReactNode; defaultOpen?: boolean; danger?: boolean; children: ReactNode }) {
+  return (
+    <details open={defaultOpen} className={`group mb-4 rounded-xl border bg-white ${danger ? "border-red-200" : "border-gray-200"}`}>
+      <summary className="flex cursor-pointer list-none items-center gap-3 p-4 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden className="text-xs text-gray-400 transition-transform group-open:rotate-90">
+          &#9654;
+        </span>
+        <h2 className={`text-sm font-semibold uppercase tracking-wide ${danger ? "text-red-700" : "text-gray-500"}`}>{title}</h2>
+        {summary ? <span className="ml-auto text-sm font-normal normal-case text-gray-600">{summary}</span> : null}
+      </summary>
+      <div className="border-t border-gray-100 p-4">{children}</div>
+    </details>
+  );
+}
+
 const TONES: Record<string, string> = {
   green: "bg-green-100 text-green-800",
   red: "bg-red-100 text-red-800",

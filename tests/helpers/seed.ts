@@ -7,8 +7,10 @@ export interface SeedOptions {
   sending?: boolean;
   delay?: number;
   /** "none" leaves tenant_whatsapp empty. */
-  mode?: "shared" | "own" | "disabled" | "none";
+  mode?: "own" | "disabled" | "none";
   template?: string | null;
+  /** The owner-alert template of the business (null: none). */
+  alertTemplate?: string | null;
   status?: "active" | "paused";
   ownToken?: string;
   masterKey?: Buffer;
@@ -17,19 +19,20 @@ export interface SeedOptions {
 let counter = 0;
 
 export async function seedTenant(t: TestDb, label: string, opts: SeedOptions = {}): Promise<string> {
-  const { sending = true, delay = 0, mode = "shared", template = "review_buttons", status = "active" } = opts;
+  const { sending = true, delay = 0, mode = "own", template = "review_buttons", alertTemplate = "owner_alert_tpl", status = "active" } = opts;
   const tenantId = (await t.owner.query("insert into tenants (name, status) values ($1, $2) returning id", [`p5-test ${label} ${stamp}-${++counter}`, status])).rows[0].id as string;
   t.tenantIds.push(tenantId);
   await t.owner.query("insert into tenant_settings (tenant_id, sending_enabled, send_delay_minutes) values ($1, $2, $3)", [tenantId, sending, delay]);
   if (mode !== "none") {
     const own = mode === "own";
-    const enc = own ? encryptSecret(opts.ownToken ?? "tenant-own-token", tenantId, "whatsapp_access_token", opts.masterKey ?? randomBytes(32)) : null;
-    await t.owner.query("insert into tenant_whatsapp (tenant_id, sender_mode, client_template, phone_number_id, access_token_enc) values ($1, $2, $3, $4, $5)", [
+    const enc = own ? encryptSecret(opts.ownToken ?? "tenant-own-token", tenantId, "whatsapp_access_token", opts.masterKey ?? (process.env.MASTER_KEY ? Buffer.from(process.env.MASTER_KEY, "base64") : randomBytes(32))) : null;
+    await t.owner.query("insert into tenant_whatsapp (tenant_id, sender_mode, client_template, phone_number_id, access_token_enc, alert_template) values ($1, $2, $3, $4, $5, $6)", [
       tenantId,
       mode,
       template,
       own ? "5550001111" : null,
       enc,
+      alertTemplate,
     ]);
   }
   return tenantId;

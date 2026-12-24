@@ -16,7 +16,7 @@ export async function releaseHeldRequests(db: Db, tenantId: string, delayMinutes
     const released = await tx
       .update(reviewRequests)
       .set({ status: "scheduled", runAt })
-      .where(and(eq(reviewRequests.status, "held")))
+      .where(and(eq(reviewRequests.tenantId, tenantId), eq(reviewRequests.status, "held")))
       .returning({ id: reviewRequests.id });
     for (const { id } of released) {
       // An earlier job for the same request may still exist (the sender held it): it is reused, not duplicated.
@@ -35,7 +35,7 @@ export async function cancelRequests(db: Db, tenantId: string, requestIds: strin
     const cancelled = await tx
       .update(reviewRequests)
       .set({ status: "cancelled" })
-      .where(and(inArray(reviewRequests.id, requestIds), inArray(reviewRequests.status, ["scheduled", "held"])))
+      .where(and(eq(reviewRequests.tenantId, tenantId), inArray(reviewRequests.id, requestIds), inArray(reviewRequests.status, ["scheduled", "held"])))
       .returning({ id: reviewRequests.id });
     for (const { id } of cancelled) await postgresQueue.cancel(tx, tenantId, sendJobKey(id));
     if (cancelled.length) await audit(tx, tenantId, actor, "requests.cancelled", "review_request", null, { count: cancelled.length });
