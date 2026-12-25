@@ -1,7 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { buttonClass, Card, ghostClass, inputClass, Notice } from "@/components/ui";
+import { useRouter } from "next/navigation";
+import { useRef, useState, type DragEvent } from "react";
+import { Icon } from "@/components/Icons";
+import { Badge, buttonClass, Card, Cell, ghostClass, inputClass, Notice, Table } from "@/components/ui";
 
 interface Item {
   line: number;
@@ -10,6 +12,7 @@ interface Item {
   service: string;
   id: string;
   date: string;
+  paid: boolean;
   problem: string | null;
 }
 interface Preview {
@@ -17,6 +20,7 @@ interface Preview {
   ready: number;
   problems: number;
   repeated: number;
+  notPaid: number;
   sample: Item[];
   firstProblems: Array<{ line: number; problem: string }>;
 }
@@ -29,23 +33,65 @@ interface Parsed {
 interface Totals {
   processed: number;
   accepted: number;
+  ready: number;
+  waiting: number;
   held: number;
   duplicate: number;
   ignored: number;
   rejected: number;
 }
 
-const FIELDS: Array<[string, string]> = [
-  ["name", "Customer name"],
-  ["phone", "WhatsApp number"],
-  ["service", "Service"],
-  ["id", "Invoice or reference"],
-  ["date", "Date"],
+const FIELDS: Array<{ id: string; label: string; hint?: string }> = [
+  { id: "phone", label: "WhatsApp number", hint: "The only column that is needed." },
+  { id: "name", label: "Customer name" },
+  { id: "service", label: "Service" },
+  { id: "status", label: "Payment status", hint: "Rows that do not say paid or done wait until you mark them paid." },
+  { id: "id", label: "Invoice or reference" },
+  { id: "date", label: "Date" },
 ];
 const BATCH = 200;
+const EMPTY: Totals = { processed: 0, accepted: 0, ready: 0, waiting: 0, held: 0, duplicate: 0, ignored: 0, rejected: 0 };
+const ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+function Steps({ current }: { current: number }) {
+  return (
+    <ol className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+      {["Choose a file", "Check and save", "Start sending"].map((label, index) => (
+        <li key={label} className="flex items-center gap-2" aria-current={index === current ? "step" : undefined}>
+          <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${index < current ? "bg-emerald-500 text-white" : index === current ? "bg-brand-600 text-white" : "bg-slate-200 text-slate-600"}`}>
+            {index < current ? <Icon name="check" className="h-3.5 w-3.5" strokeWidth={3} /> : index + 1}
+          </span>
+          <span className={index === current ? "font-semibold text-slate-900" : "text-slate-500"}>{label}</span>
+          {index < 2 ? <Icon name="chevright" className="h-3.5 w-3.5 text-slate-300" /> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function outcome(t: Totals): string {
+  return [
+    t.ready ? `${plural(t.ready, "customer")} ready to send` : "",
+    t.waiting ? `${t.waiting} waiting for payment` : "",
+    t.accepted ? `${t.accepted} scheduled` : "",
+    t.duplicate ? `${t.duplicate} already imported` : "",
+    t.held ? `${t.held} left out (they asked not to be messaged)` : "",
+    t.ignored ? `${t.ignored} skipped` : "",
+    t.rejected ? `${t.rejected} could not be saved` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 export function ImportWizard() {
-  const fileRef = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+  const file = useRef<File | null>(null);
+  // One id for the whole file, so trying again after a failure adds to the same list.
+  const batchId = useRef("");
+  const [fileName, setFileName] = useState("");
+  const [over, setOver] = useState(false);
   const [parsed, setParsed] = useState<Parsed | null>(null);
   const [mapping, setMapping] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
@@ -54,13 +100,11 @@ export function ImportWizard() {
   const [totals, setTotals] = useState<Totals | null>(null);
 
   async function read(nextMapping?: Record<string, number>) {
-    const file = fileRef.current?.files?.[0];
-    if (!file) return setError("Choose a file first.");
+    if (!file.current) return;
     setBusy(true);
     setError("");
-    setTotals(null);
     const body = new FormData();
-    body.set("file", file);
+    body.set("file", file.current);
     if (nextMapping) body.set("mapping", JSON.stringify(nextMapping));
     try {
       const response = await fetch("/api/app/import", { method: "POST", body });
@@ -75,87 +119,126 @@ export function ImportWizard() {
     }
   }
 
-  async function run() {
+  function choose(chosen: File | undefined) {
+    if (!chosen) return;
+    file.current = chosen;
+    setFileName(chosen.name);
+    batchId.current = crypto.randomUUID();
+    setParsed(null);
+    setTotals(null);
+    void read();
+  }
+
+  function drop(event: DragEvent) {
+    event.preventDefault();
+    setOver(false);
+    if (!busy) choose(event.dataTransfer.files?.[0]);
+  }
+
+  async function save() {
     if (!parsed) return;
     setBusy(true);
     setError("");
-    const sum: Totals = { processed: 0, accepted: 0, held: 0, duplicate: 0, ignored: 0, rejected: 0 };
+    const sum: Totals = { ...EMPTY };
     try {
       for (let at = 0; at < parsed.items.length; at += BATCH) {
         setProgress({ done: at, of: parsed.items.length });
-        const response = await fetch("/api/app/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: parsed.items.slice(at, at + BATCH) }) });
+        const response = await fetch("/api/app/import", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items: parsed.items.slice(at, at + BATCH), batchId: batchId.current, label: fileName }),
+        });
         const json = await response.json();
-        if (!json.ok) throw new Error(json.message ?? "A batch failed.");
+        if (!json.ok) throw new Error(json.message ?? "Some rows could not be saved.");
         for (const key of Object.keys(sum) as Array<keyof Totals>) sum[key] += json.summary[key];
       }
       setTotals(sum);
       setParsed(null);
     } catch (failure) {
-      setError(`${failure instanceof Error ? failure.message : "Something went wrong."} Rows already saved are skipped if you import the same file again.`);
-      setTotals(sum);
+      setError(`${failure instanceof Error ? failure.message : "Something went wrong."} Rows already saved are not saved twice if you press Save again.`);
     } finally {
       setProgress(null);
       setBusy(false);
+      router.refresh();
     }
   }
 
   return (
     <>
+      <Steps current={totals ? 2 : parsed ? 1 : 0} />
       {error ? <Notice tone="red">{error}</Notice> : null}
-      {totals ? (
-        <Notice tone="green">
-          Done. {totals.accepted} added, {totals.held} saved and held, {totals.duplicate} already there, {totals.ignored} skipped, {totals.rejected} not imported (out of {totals.processed}).
-        </Notice>
-      ) : null}
-      <Card title="1. Choose the file">
-        <div className="flex flex-wrap items-center gap-3">
-          <input ref={fileRef} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="text-sm" />
-          <button type="button" disabled={busy} onClick={() => read()} className={buttonClass}>
-            Read the file
-          </button>
-        </div>
-      </Card>
+      {totals ? <Notice tone="green">Saved: {outcome(totals) || "nothing new"}. {totals.ready ? "Press Start sending below when you are ready." : ""}</Notice> : null}
+
+      <label
+        onDragOver={(event) => {
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+        className={`mb-6 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 text-center transition focus-within:ring-4 focus-within:ring-brand-500/20 ${parsed ? "py-4" : "py-10"} ${over ? "border-brand-500 bg-brand-50" : "border-slate-300 bg-white hover:border-brand-400 hover:bg-slate-50"}`}
+      >
+        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+          <Icon name="upload" className="h-5 w-5" />
+        </span>
+        <span className="text-sm font-semibold text-slate-900">{parsed ? `${fileName} · choose a different file` : "Drop your Excel or CSV file here"}</span>
+        <span className="text-xs text-slate-500">{busy && !parsed ? "Reading the file…" : "or click to choose · .xlsx or .csv, up to 5 MB"}</span>
+        <input
+          type="file"
+          accept={ACCEPT}
+          className="sr-only"
+          disabled={busy}
+          onChange={(event) => {
+            choose(event.target.files?.[0]);
+            // So that choosing the same file again reads it again.
+            event.target.value = "";
+          }}
+        />
+      </label>
 
       {parsed ? (
         <>
-          <Card title="2. Check the columns">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {FIELDS.map(([field, label]) => (
-                <label key={field} className="block text-sm font-medium">
-                  {label}
+          <Card title="Which column is which?" description="We guessed from the headings. Change any that are wrong.">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {FIELDS.map((field) => (
+                <label key={field.id} className="block text-sm font-medium text-slate-800">
+                  {field.label}
                   <select
                     className={inputClass}
-                    value={mapping[field] ?? ""}
+                    disabled={busy}
+                    value={mapping[field.id] ?? ""}
                     onChange={(event) => {
                       const next = { ...mapping };
-                      if (event.target.value === "") delete next[field];
-                      else next[field] = Number(event.target.value);
+                      if (event.target.value === "") delete next[field.id];
+                      else next[field.id] = Number(event.target.value);
                       setMapping(next);
+                      void read(next);
                     }}
                   >
-                    <option value="">(none)</option>
+                    <option value="">Not in this file</option>
                     {parsed.headers.map((header, index) => (
                       <option key={index} value={index}>
                         {header || `Column ${index + 1}`}
                       </option>
                     ))}
                   </select>
+                  {field.hint ? <span className="mt-1 block text-xs font-normal text-slate-500">{field.hint}</span> : null}
                 </label>
               ))}
             </div>
-            <button type="button" disabled={busy} onClick={() => read(mapping)} className={`${ghostClass} mt-3`}>
-              Update the preview
-            </button>
           </Card>
 
-          <Card title="3. Preview">
-            <p className="mb-3 text-sm">
-              {parsed.preview.total} rows: <strong>{parsed.preview.ready} ready</strong>, {parsed.preview.problems} with a problem, {parsed.preview.repeated} repeated in the file.
-            </p>
+          <Card title="Check the rows" aside={<span className="text-slate-500">{plural(parsed.preview.total, "row")}</span>}>
+            <div className="mb-4 flex flex-wrap gap-2">
+              <Badge tone="green">{parsed.preview.ready} can be saved</Badge>
+              {parsed.preview.notPaid ? <Badge tone="amber">{parsed.preview.notPaid} not paid yet</Badge> : null}
+              {parsed.preview.problems ? <Badge tone="red">{parsed.preview.problems} cannot be imported</Badge> : null}
+              {parsed.preview.repeated ? <Badge>{parsed.preview.repeated} repeated in the file</Badge> : null}
+            </div>
             {parsed.preview.firstProblems.length ? (
-              <details className="mb-3 text-sm">
-                <summary className="cursor-pointer">Rows that cannot be imported</summary>
-                <ul className="mt-1 list-disc pl-5 text-gray-700">
+              <details className="mb-3 rounded-xl border border-slate-200 p-3 text-sm">
+                <summary className="cursor-pointer text-slate-700">Rows that cannot be imported</summary>
+                <ul className="mt-2 list-disc pl-5 text-slate-600">
                   {parsed.preview.firstProblems.map((p) => (
                     <li key={p.line}>
                       Line {p.line}: {p.problem}
@@ -164,34 +247,28 @@ export function ImportWizard() {
                 </ul>
               </details>
             ) : null}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs uppercase text-gray-500">
-                    <th className="p-2">Line</th>
-                    <th className="p-2">Name</th>
-                    <th className="p-2">WhatsApp</th>
-                    <th className="p-2">Service</th>
-                    <th className="p-2">Problem</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {parsed.preview.sample.map((row) => (
-                    <tr key={row.line} className="border-b border-gray-100">
-                      <td className="p-2">{row.line}</td>
-                      <td className="p-2">{row.name}</td>
-                      <td className="p-2">{row.phone}</td>
-                      <td className="p-2">{row.service}</td>
-                      <td className="p-2 text-red-700">{row.problem}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <Table head={["Line", "Name", "WhatsApp", "Service", "Paid", "Problem"]}>
+              {parsed.preview.sample.map((row) => (
+                <tr key={row.line}>
+                  <Cell>{row.line}</Cell>
+                  <Cell>{row.name}</Cell>
+                  <Cell>{row.phone ? `+${row.phone}` : ""}</Cell>
+                  <Cell>{row.service}</Cell>
+                  <Cell>{row.paid ? "Yes" : "Not yet"}</Cell>
+                  <Cell className="text-rose-700">{row.problem}</Cell>
+                </tr>
+              ))}
+            </Table>
+            {parsed.preview.total > parsed.preview.sample.length ? <p className="mt-2 text-xs text-slate-500">Showing the first {parsed.preview.sample.length} rows.</p> : null}
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <button type="button" disabled={busy || parsed.items.length === 0} onClick={save} className={buttonClass}>
+                {progress ? `Saving ${progress.done} of ${progress.of}…` : `Save ${plural(parsed.items.length, "customer")}`}
+              </button>
+              <button type="button" disabled={busy} onClick={() => setParsed(null)} className={ghostClass}>
+                Cancel
+              </button>
+              <p className="text-xs text-slate-500">Nothing is sent yet. Only import people who agreed to hear from you.</p>
             </div>
-            <p className="mt-3 text-xs text-gray-500">Importing queues a WhatsApp message for each customer. Only import people who agreed to hear from you.</p>
-            <button type="button" disabled={busy || parsed.items.length === 0} onClick={run} className={`${buttonClass} mt-3`}>
-              {progress ? `Importing ${progress.done} of ${progress.of}...` : `Import ${parsed.items.length} customers`}
-            </button>
           </Card>
         </>
       ) : null}

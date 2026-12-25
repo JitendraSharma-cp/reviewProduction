@@ -14,13 +14,12 @@ A tenant can have **several sources at once** (for example a webhook from their 
 |---|---|---|---|
 | **A system that can send webhooks** (CreatPix PMS, Zoho, Razorpay, Cashfree, most modern CRMs and dashboards) | **Webhook**: URL `/api/w/<sourceKey>` with its own secret, a **field mapping** and a **trigger rule** | Pastes our URL and secret, sends a sample payload | **0** |
 | **A system that can call an HTTP URL but not send webhooks** | The same endpoint | Calls us when a bill closes | **0** |
-| **Automation tools** (Zapier, Make, n8n on their side) | The same webhook | Nothing extra | **0** |
 | **Google Sheet** | **Sheet script**: an Apps Script that posts to the webhook when a status cell becomes Done or Paid | Pastes a script once (setup guide provided) | **0** |
 | **Excel or CSV** | **Import** in the client dashboard: upload, map columns, preview, confirm | Uploads a file | **0** |
-| **Nothing at all** | The **client dashboard**: **Quick add** (name, phone, service, one button) and a **QR / link form** for customers | Staff use the dashboard, or put a QR on the bill or table | **0** |
+| **Nothing at all** | The **client dashboard**: **Quick add** (name, phone, service, one button) and **file import** | Staff use the dashboard | **0** |
 | **An API but no webhook** | **Polling adapter**: the worker asks their API every few minutes using a read-only token | Gives us a token | **1** |
 | **Payment gateways** (Razorpay, Cashfree, PayU, Zoho Books) | Ready-made mapping presets | Adds our webhook | **1** |
-| **Partner-only POS** (Petpooja, Restroworks and similar) | Meanwhile: QR, quick-add or a daily CSV export. A direct adapter only when the vendor grants access. | Same as "nothing at all" | Later, per vendor |
+| **Partner-only POS** (Petpooja, Restroworks and similar) | Meanwhile: quick-add or a daily CSV export. A direct adapter only when the vendor grants access. | Same as "nothing at all" | Later, per vendor |
 | **A daily report by email** | A mailbox that parses attachments | Schedules the export | Later |
 | **Software on the billing PC reading the POS database** | **Avoid.** Fragile, may breach vendor terms. | | Never by default |
 
@@ -30,7 +29,6 @@ Clients with no system manage everything in their own dashboard (see [05-dashboa
 
 - **Quick add:** staff type name, WhatsApp number (country code), and service. Press once. The request is scheduled with the tenant's delay.
 - **Import:** upload an Excel or CSV file of recent customers, review the preview, confirm. Imported rows follow the same delay and suppression rules.
-- **QR / link form:** a printable QR code per business. The customer enters their own name and number. Abuse controls: Cloudflare Turnstile or similar, a rate limit per IP and per tenant, and one request per phone number per cooldown period.
 - **Customer list:** see every request and its status, and every private complaint.
 
 ## Field mapping and trigger rule
@@ -46,13 +44,12 @@ Stored per source as JSON:
     "serviceLabel": "data.project_name",
     "occurredAt": "timestamp"
   },
-  "trigger": { "path": "event", "matches": "invoice.paid" },
-  "defaultCountry": "IN"
+  "trigger": { "path": "event", "matches": "invoice.paid" }
 }
 ```
 
 - A `trigger` stops unrelated events (for example "invoice.created") from sending.
-- **Phone rules:** accept `+` or `00` prefixes for any country, 11-15 digits as already having a country code, exactly 10 digits as India, and India (`91`) numbers must be exactly 12 digits. A bare 10-digit number from another country cannot be told apart from India. The demo already has this logic (`lib/phone.ts` in `projectGoogleReview`).
+- **Phone rules:** a number with a `+` or `00` prefix is read as it is, in any country. Without one, it is read in the business's own default country (India unless the business picked another in its settings), which quick add also offers as a country picker. India (`91`) numbers must be exactly 12 digits. A number from another country typed without a country code cannot be told apart from a national number.
 - Super admin sets up mappings using a **sample payload** in version 1. A client-facing mapping wizard comes later.
 
 ## Webhook receiver requirements
@@ -69,12 +66,12 @@ Stored per source as JSON:
 ## One gap no connector can fix
 
 If a customer has **no phone number** in the client's data (common for dine-in), we cannot send a WhatsApp message. The
-QR form and quick-add exist to cover that gap.
+Quick-add and file import exist to cover that gap.
 
 ## Why most clients will not offer a webhook directly
 
 Most Indian POS and PMS products do not give self-serve webhooks: access is partner-only, paid, or by contacting the vendor.
-See [09-market-research.md](09-market-research.md). Hence the Sheet script, import, quick-add, QR form and polling connectors,
+See [09-market-research.md](09-market-research.md). Hence the Sheet script, import, quick-add and polling connectors,
 and the payment-layer option (Razorpay, Cashfree and Zoho have self-serve webhooks).
 
 ## What we need from sir for the PMS (tenant #1)
@@ -111,10 +108,8 @@ Each tenant gets four sources (`npm run tenants:ensure-sources` adds any that ar
 |---|---|---|
 | **Quick add** (staff, one customer) | `lib/intake/quickadd.ts` | Validated with Zod. A double click, even across a minute boundary, is one request. The caller must already be a signed-in member of the tenant; the screen and route come with login in phase 7. |
 | **CSV / Excel import** | `lib/intake/importer.ts` | At most 5 MB and 5,000 rows; `.xls` refused with a clear message. Read, map columns (suggested from the headers), preview, then import in batches of 200. The row key is the number plus service, invoice id and date, so importing the same file twice finds only duplicates. Rows without a name or a readable number are listed with their line. Screens come in phase 7. |
-| **QR / link form** (`/f/<key>`) | `lib/intake/publicForm.ts`, `captcha.ts` | Anyone can type any number here, so: a hidden honeypot field, a required consent tick (its time is stored with the request), Cloudflare Turnstile, 5 submissions per visitor per 10 minutes, 60 per business per hour, 3 per phone number per day across all businesses, and a per-business cooldown per number (default 24 h, `qr_cooldown_hours`). The visitor always sees the same thank-you, so the form never reveals whether a number was asked recently or is on the STOP list. Body at most 8 KB. |
 | **Google Sheet** | `connectors/google-sheet/` | Apps Script posts to the webhook with the secret in a header. It keeps its own Request ID column so editing a row never sends twice, writes only its own two columns, and holds the URL and secret in Script Properties. Tested in a Node VM with fakes for the Google services. |
 
-- **Turnstile:** with `TURNSTILE_SECRET_KEY` set, every submission must carry a valid token. Without it, **the form refuses to run in production (503)** rather than be open to bots; in development it runs without a check. Add `NEXT_PUBLIC_TURNSTILE_SITE_KEY` for the widget.
 - **Rate limits** live in Postgres (`rate_limits`, atomic upsert, windows from the database clock), because the free tier has no Redis. Visitor addresses are hashed. Rows older than a day are cleaned up now and then, with no scheduled job.
 - **Exports** (phase 7) must neutralise cells that start with `=`, `+`, `-` or `@`, so a customer's name cannot run as a spreadsheet formula.
-- **Not built yet:** the owner screens for quick add and import, a screen to show the form's QR code, and a Sheet connector setup page (phase 7).
+- **Not built yet:** a Sheet connector setup page (phase 7).

@@ -78,6 +78,76 @@
       "when": 1798096014648,
       "tag": "0010_admin_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798126154499,
+      "tag": "0011_business_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798131815188,
+      "tag": "0012_drop_default_country",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798135912439,
+      "tag": "0013_drop_topics_limits_qr",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798135917233,
+      "tag": "0014_default_country",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798223011386,
+      "tag": "0015_ai_provider_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798223018855,
+      "tag": "0016_drop_gemini_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798223022966,
+      "tag": "0017_platform_ai_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798223300126,
+      "tag": "0018_send_delay_seconds_add",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798223311739,
+      "tag": "0019_send_delay_minutes_drop",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798223312739,
+      "tag": "0020_customer_flow",
+      "breakpoints": true
     }
   ]
 }

@@ -1,23 +1,27 @@
 import { Locked, PageTitle } from "@/components/ui";
 import { requireTenantUser } from "@/lib/auth/session";
 import { featureAccess } from "@/lib/dashboard/context";
+import { waitingBatches } from "@/lib/dashboard/queries";
+import { isoTime } from "@/lib/dates";
+import { withTenant } from "@/lib/db/tenant";
+import { DEFAULT_GAP_SECONDS, GAP_CHOICES, sendingProblem } from "@/lib/requests";
+import { describeDelay } from "@/lib/settings";
 import { ImportWizard } from "./ImportWizard";
+import { WaitingLists } from "./WaitingLists";
 
 export default async function ImportPage() {
   const user = await requireTenantUser({ owner: true });
-  if (!(await featureAccess(user.db, user.tenantId)).csv) {
-    return (
-      <>
-        <PageTitle>Import a file</PageTitle>
-        <Locked what="File import" />
-      </>
-    );
-  }
+  const [access, batches, blocked] = await Promise.all([
+    featureAccess(user.db, user.tenantId),
+    waitingBatches(user.db, user.tenantId),
+    withTenant(user.db, user.tenantId, (tx) => sendingProblem(tx, user.tenantId)),
+  ]);
+  const lists = batches.map((b) => ({ batchId: b.batchId, label: b.label, ready: b.ready, pending: b.pending, createdAt: isoTime(b.createdAt) ?? "" }));
   return (
     <>
-      <PageTitle>Import a file</PageTitle>
-      <p className="-mt-2 mb-4 text-sm text-gray-600">Upload an Excel (.xlsx) or CSV file of customers who agreed to get WhatsApp messages. You will see a preview and can fix the columns before anything is saved.</p>
-      <ImportWizard />
+      <PageTitle description="Upload the customer list from your billing software. Check it, save it, then start sending when you are ready.">Import a file</PageTitle>
+      {access.csv ? <ImportWizard /> : <div className="mb-6"><Locked what="File import" /></div>}
+      <WaitingLists lists={lists} gaps={GAP_CHOICES.map((value) => ({ value, label: describeDelay(value) }))} defaultGap={DEFAULT_GAP_SECONDS} blocked={blocked} />
     </>
   );
 }

@@ -10,7 +10,7 @@ export default async function Sheet() {
   if (!(await featureAccess(user.db, user.tenantId)).sheet) {
     return (
       <>
-        <PageTitle>Google Sheet</PageTitle>
+        <PageTitle description={<>Keep your customers in a Google Sheet? A small script sends a row here when its Status becomes Paid, Done, Delivered, Completed or Received. It never changes your sheet except two columns of its own.</>}>Google Sheet</PageTitle>
         <Locked what="The Google Sheet connection" />
       </>
     );
@@ -18,29 +18,34 @@ export default async function Sheet() {
   const source = await sheetSource(user.db, user.tenantId);
   return (
     <>
-      <PageTitle>Google Sheet</PageTitle>
-      <p className="-mt-2 mb-4 text-sm text-gray-600">Keep your customers in a Google Sheet? A small script sends a row here when its Status becomes Paid, Done, Delivered or Completed. It never changes your sheet except two columns of its own.</p>
+      <PageTitle description={<>Keep your customers in a Google Sheet? A small script sends a row here when its Status becomes Paid, Done, Delivered, Completed or Received. It never changes your sheet except two columns of its own.</>}>Google Sheet</PageTitle>
       <Card title="1. Connect">
         {source ? (
           <>
             <p className="mb-3 text-sm">
-              Connected. Address: <code className="break-all">{webhookUrl(baseUrl(), source.publicKey)}</code>
+              Address: <code className="break-all">{webhookUrl(baseUrl(), source.publicKey)}</code>
             </p>
-            <Notice tone="blue">The secret is not stored anywhere we can show it. If you lost it, make a new one. The old one stops working at once, so update the script right after.</Notice>
-            <ActionForm action={connectSheetAction} submit="Make a new secret" danger confirm="Make a new secret? The old one stops working immediately.">
-              <input type="hidden" name="rotate" value="1" />
-            </ActionForm>
+            {source.hasSecret ? (
+              <>
+                <Notice tone="blue">The secret is not stored anywhere we can show it. If you lost it, make a new one. The old one stops working at once, so update the script right after.</Notice>
+                <ActionForm action={connectSheetAction} submit="Make a new secret" danger confirm="Make a new secret? The old one stops working immediately.">
+                  <input type="hidden" name="rotate" value="1" />
+                </ActionForm>
+              </>
+            ) : (
+              <ActionForm action={connectSheetAction} submit="Make my secret">
+                <p className="text-sm text-gray-600">This makes the secret your sheet script needs. It is shown once, so copy it straight away.</p>
+              </ActionForm>
+            )}
           </>
         ) : (
-          <ActionForm action={connectSheetAction} submit="Connect a sheet">
-            <p className="text-sm text-gray-600">This makes an address and a secret for your sheet. The secret is shown once.</p>
-          </ActionForm>
+          <Locked what="The Google Sheet connection" />
         )}
       </Card>
       <Card title="2. Set up the sheet (about 5 minutes)">
         <ol className="list-decimal space-y-2 pl-5 text-sm">
           <li>
-            Row 1 needs these headers: <code>Client Name</code>, <code>WhatsApp Number</code>, <code>Status</code>, and optionally <code>Service</code>. The script adds <code>Request ID</code> and <code>Feedback Status</code> itself.
+            Row 1 needs these headers: <code>Client Name</code>, <code>WhatsApp Number</code>, and optionally <code>Service</code>. If there is no <code>Status</code> column, step 4 adds one with a dropdown. The script fills <code>Request ID</code> and <code>Feedback Status</code> itself.
           </li>
           <li>
             In the sheet open <strong>Extensions → Apps Script</strong>, paste the script your CreatPix contact gives you (<code>connectors/google-sheet/Code.gs</code>), and save.

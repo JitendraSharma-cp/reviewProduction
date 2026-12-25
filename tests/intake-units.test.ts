@@ -8,14 +8,20 @@ describe("normalizePhone", () => {
   it.each([
     ["+1 415 555 0123", "IN", "14155550123"],
     ["0044 7700 900123", "IN", "447700900123"],
+    ["+971 50 123 4567", "IN", "971501234567"],
     ["919876543210", "IN", "919876543210"],
     ["98765 43210", "IN", "919876543210"],
     ["09876543210", "IN", "919876543210"],
     ["9876543210", "US", "19876543210"],
+    ["07700 900123", "GB", "447700900123"],
     ["0501234567", "AE", "971501234567"],
     [9876543210, "IN", "919876543210"],
-  ])("reads %s (default %s) as %s", (input, country, expected) => {
+  ])("reads %s (country %s) as %s", (input, country, expected) => {
     expect(normalizePhone(input, country)).toBe(expected);
+  });
+
+  it("assumes India when no country is given", () => {
+    expect(normalizePhone("98765 43210")).toBe("919876543210");
   });
 
   it.each([["12"], [""], ["not a number"], ["91987654321"], ["+0 1234567890"], [null], [undefined], ["1".repeat(16)]])("rejects %j", (input) => {
@@ -38,12 +44,12 @@ describe("extractFields", () => {
   });
 
   it("looks inside a wrapper and accepts camelCase and nested names", () => {
-    const f = extract({ data: { invoiceId: 77, status: "Paid", client: { name: "Rohan", phone: "9876543210" }, projectName: "Site" } });
+    const f = extract({ data: { invoiceId: 77, status: "Paid", client: { name: "Rohan", phone: "919876543210" }, projectName: "Site" } });
     expect(f).toMatchObject({ externalId: "77", name: "Rohan", phone: "919876543210", service: "Site", eventLabels: ["Paid"] });
   });
 
   it("uses a source's mapping over the guessed names", () => {
-    const f = extract({ id: "wrong", ref: "R-9", guest: { who: "Meera", mobile: "9876543210" } }, { externalId: "ref", name: "guest.who", phone: "guest.mobile" });
+    const f = extract({ id: "wrong", ref: "R-9", guest: { who: "Meera", mobile: "919876543210" } }, { externalId: "ref", name: "guest.who", phone: "guest.mobile" });
     expect(f).toMatchObject({ externalId: "R-9", name: "Meera", phone: "919876543210" });
   });
 
@@ -54,7 +60,7 @@ describe("extractFields", () => {
   });
 
   it("falls back to a hash of the body when the sender gives no id, so identical bodies match", () => {
-    const o = { client_name: "A", phone: "9876543210" };
+    const o = { client_name: "A", phone: "919876543210" };
     expect(extract(o).externalId).toMatch(/^hash:[0-9a-f]{32}$/);
     expect(extract(o).externalId).toBe(extract({ ...o }).externalId);
     expect(extract({ ...o, client_name: "B" }).externalId).not.toBe(extract(o).externalId);

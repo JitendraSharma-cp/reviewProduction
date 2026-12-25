@@ -53,6 +53,16 @@ describe("suggesting columns", () => {
     expect(mapping.phone).toBe(2);
   });
 
+  it("does not take a bill or invoice number for the phone number", () => {
+    expect(suggestMapping(["Bill No", "Party Name", "Mobile No", "Amount"])).toMatchObject({ phone: 2, name: 1, id: 0 });
+    expect(suggestMapping(["Invoice Number", "Name"]).phone).toBeUndefined();
+  });
+
+  it("reads a payment status column", () => {
+    expect(suggestMapping(["Name", "Mobile", "Bill Status"])).toMatchObject({ status: 2 });
+    expect(suggestMapping(["Name", "Mobile", "Paid?"])).toMatchObject({ status: 2 });
+  });
+
   it("leaves a field unmapped rather than guessing wildly", () => {
     expect(suggestMapping(["Foo", "Bar"])).toEqual({});
   });
@@ -62,7 +72,7 @@ describe("turning rows into customers", () => {
   const sheet = {
     headers: ["Name", "Phone", "Service"],
     rows: [
-      ["Asha", "98765 43210", "Hair"],
+      ["Asha", "91 98765 43210", "Hair"],
       ["", "9123456780", "Cut"],
       ["Ravi", "", "Cut"],
       ["Neha", "123", "Spa"],
@@ -71,21 +81,29 @@ describe("turning rows into customers", () => {
   };
   const items = buildItems(sheet, { name: 0, phone: 1, service: 2 });
 
-  it("normalises numbers, with any country when it is given", () => {
+  it("normalises numbers, each with its own country code", () => {
     expect(items[0].phone).toBe("919876543210");
     expect(items[4].phone).toBe("447700900123");
   });
 
-  it("marks each unusable row with a reason and its line in the file", () => {
-    expect(items.map((i) => i.problem)).toEqual([null, "No name", "No WhatsApp number", "The number could not be read", null]);
+  it("marks each unusable row with a reason and its line in the file; a row with only a number is fine", () => {
+    expect(items.map((i) => i.problem)).toEqual([null, null, "No WhatsApp number", "The number could not be read", null]);
     expect(items.map((i) => i.line)).toEqual([2, 3, 4, 5, 6]);
   });
 
   it("previews counts, samples and repeated rows", () => {
-    const repeated = buildItems({ ...sheet, rows: [...sheet.rows, ["Asha again", "9876543210", "Hair"]] }, { name: 0, phone: 1, service: 2 });
+    const repeated = buildItems({ ...sheet, rows: [...sheet.rows, ["Asha again", "919876543210", "Hair"]] }, { name: 0, phone: 1, service: 2 });
     const preview = previewItems(repeated);
-    expect(preview).toMatchObject({ total: 6, problems: 3, repeated: 1, ready: 2 });
-    expect(preview.firstProblems[0]).toEqual({ line: 3, problem: "No name" });
+    expect(preview).toMatchObject({ total: 6, problems: 2, repeated: 1, ready: 3, notPaid: 0 });
+    expect(preview.firstProblems[0]).toEqual({ line: 4, problem: "No WhatsApp number" });
+  });
+
+  it("treats everyone as paid unless a status column says otherwise", () => {
+    const rows = [["9876543210", "Paid"], ["9876543211", "unpaid"], ["9876543212", ""], ["9876543213", "Done"], ["9876543214", "pending"], ["9876543215", "Yes"]];
+    const read = buildItems({ headers: ["Phone", "Status"], rows }, { phone: 0, status: 1 });
+    expect(read.map((i) => i.paid)).toEqual([true, false, false, true, false, true]);
+    expect(previewItems(read).notPaid).toBe(3);
+    expect(buildItems({ headers: ["Phone"], rows: [["9876543210"]] }, { phone: 0 })[0].paid).toBe(true);
   });
 
   it("cleans a cell with control characters or a huge value", () => {
@@ -97,7 +115,7 @@ describe("turning rows into customers", () => {
 
 describe("batch size", () => {
   it("takes at most 200 rows in one call", async () => {
-    const rows = Array.from({ length: 201 }, (_, i) => ({ line: i + 2, name: "A", phone: "919876543210", service: "", id: String(i), date: "", problem: null }));
+    const rows = Array.from({ length: 201 }, (_, i) => ({ line: i + 2, name: "A", phone: "919876543210", service: "", id: String(i), date: "", paid: true, problem: null }));
     await expect(importRows({} as never, {} as never, rows)).rejects.toThrow(/at most 200/);
   });
 });

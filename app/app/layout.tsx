@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Shell } from "@/components/Nav";
+import { Shell, type ShellGroup } from "@/components/Nav";
 import { requireTenantUser } from "@/lib/auth/session";
 import { featureAccess } from "@/lib/dashboard/context";
 
@@ -9,22 +9,32 @@ export const metadata: Metadata = { title: "Dashboard", robots: { index: false, 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireTenantUser();
   const access = await featureAccess(user.db, user.tenantId);
-  const items = [
-    { href: "/app", label: "Home" },
-    { href: "/app/requests", label: "Customers" },
-    { href: "/app/feedback", label: "Private feedback" },
-    { href: "/app/add", label: "Add customer", locked: !access.quick_add },
-    ...(user.role === "owner"
-      ? [
-          { href: "/app/import", label: "Import file", locked: !access.csv },
-          { href: "/app/share", label: "QR and link", locked: !access.qr_form },
-          { href: "/app/sheet", label: "Google Sheet", locked: !access.sheet },
-          { href: "/app/settings", label: "Settings" },
-        ]
-      : []),
+  const owner = user.role === "owner";
+  const groups: ShellGroup[] = [
+    {
+      label: "Your customers",
+      items: [
+        { href: "/app", label: "Home", icon: "home", exact: true },
+        { href: "/app/requests", label: "Customers", icon: "users" },
+        { href: "/app/feedback", label: "Private feedback", icon: "inbox" },
+      ],
+    },
+    {
+      label: "Bring customers in",
+      items: [
+        { href: "/app/add", label: "Add customer", icon: "userplus", locked: !access.quick_add },
+        ...(owner
+          ? [
+              { href: "/app/import", label: "Import file", icon: "upload" as const, locked: !access.csv },
+              { href: "/app/sheet", label: "Google Sheet", icon: "sheet" as const, locked: !access.sheet },
+            ]
+          : []),
+      ],
+    },
+    ...(owner ? [{ label: "Account", items: [{ href: "/app/settings", label: "Settings", icon: "settings" as const }] }] : []),
   ];
   return (
-    <Shell title={user.tenantName} items={items} who={user.name}>
+    <Shell brand={{ title: user.tenantName, subtitle: owner ? "Owner dashboard" : "Staff dashboard" }} groups={groups} user={{ name: user.name, detail: owner ? "Owner" : "Staff" }}>
       {children}
     </Shell>
   );

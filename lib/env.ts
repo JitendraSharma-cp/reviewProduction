@@ -22,8 +22,6 @@ const schema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   // The public address of this app, for links in invites and for login cookies, for example https://reviews.example.com.
   APP_BASE_URL: z.string().refine((v) => URL.canParse(v) && /^https?:$/.test(new URL(v).protocol), "must be an http(s) URL").optional(),
-  // Cloudflare Turnstile for the public form. Without the secret, the form refuses to run in production.
-  TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
 
   // Encrypts each tenant's WhatsApp token at rest: 32 random bytes, base64. Needed only for tenants with their own number.
   MASTER_KEY: z

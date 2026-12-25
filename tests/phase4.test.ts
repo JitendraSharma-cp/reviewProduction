@@ -5,7 +5,6 @@ import { createPool } from "@/lib/db/client";
 import { createAppDb, type Db } from "@/lib/db/tenant";
 import { handleWebhook, type WebhookLimits } from "@/lib/intake/handler";
 import { buildItems, importRows } from "@/lib/intake/importer";
-import { findFormSource, submitPublicForm, type FormDeps, type FormInput } from "@/lib/intake/publicForm";
 import { quickAdd } from "@/lib/intake/quickadd";
 import { ensureDefaultSources, loadTenantSource } from "@/lib/intake/sources";
 import { clientKey, hit } from "@/lib/ratelimit";
@@ -18,40 +17,31 @@ const appUrl = process.env.APP_DATABASE_URL;
 const ready = Boolean(ownerUrl && appUrl);
 if (!ready && process.env.REQUIRE_DB) throw new Error("REQUIRE_DB is set but DATABASE_URL_DIRECT / APP_DATABASE_URL are missing");
 
-describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
+describe.skipIf(!ready)("inputs: quick add, import, rate limits", () => {
   let owner: Pool;
   let appPool: Pool;
   let db: Db;
   const tenantIds: string[] = [];
   const rateKeys: string[] = [];
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  let counter = 0;
 
   interface Seeded {
     tenantId: string;
     webhookKey: string;
     webhookSecret: string;
-    formKey: string;
   }
 
-  async function seed(label: string, opts: { sending?: boolean; cooldown?: number; country?: string } = {}): Promise<Seeded> {
+  async function seed(label: string, opts: { sending?: boolean } = {}): Promise<Seeded> {
     const tenant = (await owner.query("insert into tenants (name) values ($1) returning id", [`p4-test ${label} ${stamp}`])).rows[0].id as string;
     tenantIds.push(tenant);
-    await owner.query("insert into tenant_settings (tenant_id, sending_enabled, qr_cooldown_hours) values ($1, $2, $3)", [tenant, opts.sending ?? false, opts.cooldown ?? 24]);
+    await owner.query("insert into tenant_settings (tenant_id, sending_enabled) values ($1, $2)", [tenant, opts.sending ?? false]);
     const made = await ensureDefaultSources(owner, tenant);
-    if (opts.country) await owner.query("update tenant_sources set default_country = $2 where tenant_id = $1", [tenant, opts.country]);
-    const form = (await owner.query("select public_key from tenant_sources where tenant_id = $1 and type = 'qr_form'", [tenant])).rows[0].public_key as string;
-    return { tenantId: tenant, webhookKey: made.webhookKey!, webhookSecret: made.webhookSecret!, formKey: form };
+    return { tenantId: tenant, webhookKey: made.webhookKey!, webhookSecret: made.webhookSecret! };
   }
 
   const one = async (text: string, values: unknown[]) => (await owner.query(text, values)).rows[0];
   const count = async (table: string, tenantId: string, where = "true") => Number((await owner.query(`select count(*)::int as n from ${table} where tenant_id = $1 and ${where}`, [tenantId])).rows[0].n);
-  // A visitor address that is new in every test, so one test's rate limit never leaks into the next.
-  const visitor = () => `v-${stamp}-${++counter}`;
-  const phoneNo = () => `9198${String(Date.now() % 1_000_000).padStart(6, "0")}${String(++counter % 100).padStart(2, "0")}`.slice(0, 12);
 
-  const deps = (over: Partial<FormDeps> = {}): FormDeps => ({ visitor: visitor(), captcha: "off", verifyCaptcha: async () => true, visitorWindowSeconds: 86_400, ...over });
-  const input = (over: Partial<FormInput> = {}): FormInput => ({ name: "Asha Shah", phone: phoneNo(), consent: true, ...over });
 
   beforeAll(async () => {
     owner = createPool(ownerUrl!, { max: 2 });
@@ -106,7 +96,9 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
     it("creates the four sources once, and a webhook secret only when it made the webhook", async () => {
       const t = await seed("sources");
       const types = (await owner.query("select type::text as type from tenant_sources where tenant_id = $1", [t.tenantId])).rows.map((r) => r.type).sort();
-      expect(types).toEqual(["csv", "qr_form", "quick_add", "webhook"]);
+      expect(types).toEqual(["csv", "quick_add", "sheet", "webhook"]);
+      // The Google Sheet source starts switched off, so a business only gets it when a super admin enables it.
+      expect((await owner.query("select enabled from tenant_sources where tenant_id = $1 and type = 'sheet'", [t.tenantId])).rows).toEqual([{ enabled: false }]);
       const again = await ensureDefaultSources(owner, t.tenantId);
       expect(again.created).toEqual([]);
       expect(again.webhookSecret).toBeUndefined();
@@ -119,7 +111,7 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
   describe("quick add", () => {
     it("adds a customer and a request, held while sending is off", async () => {
       const t = await seed("qa");
-      const result = await quickAdd(db, t.tenantId, { name: "Ravi Patel", phone: "98765 43210", service: "Haircut" });
+      const result = await quickAdd(db, t.tenantId, { name: "Ravi Patel", phone: "91 98765 43210", service: "Haircut" });
       expect(result).toMatchObject({ ok: true, result: { outcome: "accepted", held: true } });
       expect(await count("customers", t.tenantId)).toBe(1);
       const request = await one("select status from review_requests where tenant_id = $1", [t.tenantId]);
@@ -128,14 +120,14 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
 
     it("schedules when sending is on", async () => {
       const t = await seed("qa-on", { sending: true });
-      await quickAdd(db, t.tenantId, { name: "Ravi", phone: "9876543210" });
+      await quickAdd(db, t.tenantId, { name: "Ravi", phone: "919876543210" });
       expect((await one("select status from review_requests where tenant_id = $1", [t.tenantId])).status).toBe("scheduled");
     });
 
     it("treats a double click as one request", async () => {
       const t = await seed("qa-twice");
-      const first = await quickAdd(db, t.tenantId, { name: "Ravi", phone: "9876543210", service: "Cut" });
-      const second = await quickAdd(db, t.tenantId, { name: "Ravi", phone: "9876543210", service: "Cut" });
+      const first = await quickAdd(db, t.tenantId, { name: "Ravi", phone: "919876543210", service: "Cut" });
+      const second = await quickAdd(db, t.tenantId, { name: "Ravi", phone: "919876543210", service: "Cut" });
       expect(first).toMatchObject({ ok: true, result: { outcome: "accepted" } });
       expect(second).toMatchObject({ ok: true, result: { outcome: "duplicate" } });
       expect(await count("review_requests", t.tenantId)).toBe(1);
@@ -143,7 +135,6 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
 
     it("rejects bad input with the field to highlight, and stores nothing", async () => {
       const t = await seed("qa-bad");
-      expect(await quickAdd(db, t.tenantId, { name: "  ", phone: "9876543210" })).toMatchObject({ ok: false, field: "name" });
       expect(await quickAdd(db, t.tenantId, { name: "Ravi", phone: "" })).toMatchObject({ ok: false, field: "phone" });
       expect(await quickAdd(db, t.tenantId, { name: "Ravi", phone: "12" })).toMatchObject({ ok: false, field: "phone" });
       expect(await count("review_requests", t.tenantId)).toBe(0);
@@ -152,7 +143,7 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
     it("does not message a number on the STOP list", async () => {
       const t = await seed("qa-stop", { sending: true });
       await owner.query("insert into suppressions (tenant_id, phone, reason) values ($1, '919876543210', 'stop')", [t.tenantId]);
-      const result = await quickAdd(db, t.tenantId, { name: "Ravi", phone: "9876543210" });
+      const result = await quickAdd(db, t.tenantId, { name: "Ravi", phone: "919876543210" });
       expect(result).toMatchObject({ ok: true });
       expect(await count("review_requests", t.tenantId, "status = 'scheduled'")).toBe(0);
     });
@@ -162,10 +153,11 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
     const sheet = {
       headers: ["Name", "Phone", "Service", "Invoice"],
       rows: [
-        ["Asha", "9876543210", "Hair", "INV-1"],
-        ["Ravi", "9123456780", "Cut", "INV-2"],
-        ["", "9000000000", "Spa", "INV-3"],
+        ["Asha", "919876543210", "Hair", "INV-1"],
+        ["Ravi", "919123456780", "Cut", "INV-2"],
+        ["", "919000000000", "Spa", "INV-3"],
         ["Tom", "+44 7700 900123", "Cut", "INV-4"],
+        ["Uma", "12", "Cut", "INV-5"],
       ],
     };
     const items = buildItems(sheet, { name: 0, phone: 1, service: 2, id: 3 });
@@ -174,9 +166,10 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
       const t = await seed("imp");
       const source = await loadTenantSource(db, t.tenantId, "csv");
       const summary = await importRows(db, source, items);
-      expect(summary).toMatchObject({ processed: 4, held: 3, accepted: 0, rejected: 1, duplicate: 0 });
-      expect(summary.problems).toEqual([{ line: 4, reason: "No name" }]);
-      expect(await count("review_requests", t.tenantId)).toBe(3);
+      // Only the number is required: the row with no name is taken, the one with an unreadable number is not.
+      expect(summary).toMatchObject({ processed: 5, held: 4, accepted: 0, rejected: 1, duplicate: 0 });
+      expect(summary.problems).toEqual([{ line: 6, reason: "The number could not be read" }]);
+      expect(await count("review_requests", t.tenantId)).toBe(4);
     });
 
     it("drops everything as a duplicate when the same file is imported again", async () => {
@@ -184,16 +177,16 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
       const source = await loadTenantSource(db, t.tenantId, "csv");
       await importRows(db, source, items);
       const second = await importRows(db, source, items);
-      expect(second).toMatchObject({ duplicate: 3, held: 0, accepted: 0 });
-      expect(await count("review_requests", t.tenantId)).toBe(3);
+      expect(second).toMatchObject({ duplicate: 4, held: 0, accepted: 0 });
+      expect(await count("review_requests", t.tenantId)).toBe(4);
     });
 
     it("applies the same rules as every other input: scheduled when sending is on", async () => {
       const t = await seed("imp-on", { sending: true });
       const source = await loadTenantSource(db, t.tenantId, "csv");
       const summary = await importRows(db, source, items);
-      expect(summary).toMatchObject({ accepted: 3, held: 0 });
-      expect(await count("review_requests", t.tenantId, "status = 'scheduled'")).toBe(3);
+      expect(summary).toMatchObject({ accepted: 4, held: 0 });
+      expect(await count("review_requests", t.tenantId, "status = 'scheduled'")).toBe(4);
     });
 
     it("never reaches another tenant's data, even with that tenant's id in the rows", async () => {
@@ -203,105 +196,6 @@ describe.skipIf(!ready)("inputs: quick add, import, form, rate limits", () => {
       await importRows(db, source, items);
       expect(await count("review_requests", b.tenantId)).toBe(0);
       expect(await count("customers", b.tenantId)).toBe(0);
-    });
-  });
-
-  describe("public form", () => {
-    it("finds the form by key, and refuses other kinds of source, switched-off ones and paused tenants", async () => {
-      const t = await seed("form-find");
-      expect(await findFormSource(db, t.formKey)).toMatchObject({ tenantId: t.tenantId });
-      expect(await findFormSource(db, t.webhookKey)).toBeNull();
-      expect(await findFormSource(db, "nope".repeat(8))).toBeNull();
-      await owner.query("update tenant_sources set enabled = false where tenant_id = $1 and type = 'qr_form'", [t.tenantId]);
-      expect(await findFormSource(db, t.formKey)).toBeNull();
-      await owner.query("update tenant_sources set enabled = true where tenant_id = $1 and type = 'qr_form'", [t.tenantId]);
-      await owner.query("update tenants set status = 'paused' where id = $1", [t.tenantId]);
-      expect(await findFormSource(db, t.formKey)).toBeNull();
-    });
-
-    it("stores a submission with the consent record, and says thank you", async () => {
-      const t = await seed("form-ok");
-      const result = await submitPublicForm(db, t.formKey, input(), deps());
-      expect(result).toEqual({ ok: true });
-      expect(await count("review_requests", t.tenantId)).toBe(1);
-      const event = await one("select raw_payload from inbox_events where tenant_id = $1", [t.tenantId]);
-      expect(event.raw_payload.consent).toMatchObject({ given: true, via: "qr_form" });
-      expect(event.raw_payload.event_id).toMatch(/^qr:/);
-    });
-
-    it("requires consent, a name, and a usable number, naming the field", async () => {
-      const t = await seed("form-bad");
-      expect(await submitPublicForm(db, t.formKey, input({ consent: false }), deps())).toMatchObject({ ok: false, status: 400, field: "consent" });
-      expect(await submitPublicForm(db, t.formKey, input({ name: " " }), deps())).toMatchObject({ ok: false, status: 400, field: "name" });
-      expect(await submitPublicForm(db, t.formKey, input({ phone: "12" }), deps())).toMatchObject({ ok: false, status: 400, field: "phone" });
-      expect(await count("review_requests", t.tenantId)).toBe(0);
-    });
-
-    it("quietly drops a bot that fills the hidden field, and stores nothing", async () => {
-      const t = await seed("form-bot");
-      expect(await submitPublicForm(db, t.formKey, input({ website: "http://spam.example" }), deps())).toEqual({ ok: true });
-      expect(await count("inbox_events", t.tenantId)).toBe(0);
-    });
-
-    it("limits one visitor, with a Retry-After", async () => {
-      const t = await seed("form-visitor");
-      const d = deps();
-      const outcomes = [];
-      for (let i = 0; i < 6; i++) outcomes.push(await submitPublicForm(db, t.formKey, input(), d));
-      expect(outcomes.slice(0, 5).every((o) => o.ok)).toBe(true);
-      expect(outcomes[5]).toMatchObject({ ok: false, status: 429 });
-      expect((outcomes[5] as { retryAfter: number }).retryAfter).toBeGreaterThan(0);
-    });
-
-    it("shows the same thank-you when the number was asked recently, but does not ask again", async () => {
-      const t = await seed("form-cooldown", { cooldown: 24 });
-      const same = input();
-      expect(await submitPublicForm(db, t.formKey, same, deps())).toEqual({ ok: true });
-      expect(await submitPublicForm(db, t.formKey, same, deps())).toEqual({ ok: true });
-      expect(await count("review_requests", t.tenantId)).toBe(1);
-      expect(await count("inbox_events", t.tenantId, "status = 'ignored'")).toBe(1);
-    });
-
-    it("lets a number be asked again once the cooldown is off", async () => {
-      const t = await seed("form-nocooldown", { cooldown: 0 });
-      const same = input();
-      await submitPublicForm(db, t.formKey, same, deps());
-      await submitPublicForm(db, t.formKey, same, deps());
-      expect(await count("review_requests", t.tenantId)).toBe(2);
-    });
-
-    it("caps how often one number can be asked across all businesses", async () => {
-      const a = await seed("form-cap-a", { cooldown: 0 });
-      const b = await seed("form-cap-b", { cooldown: 0 });
-      const same = input();
-      for (let i = 0; i < 3; i++) await submitPublicForm(db, a.formKey, same, deps());
-      await submitPublicForm(db, b.formKey, same, deps());
-      expect(await count("review_requests", a.tenantId)).toBe(3);
-      expect(await count("review_requests", b.tenantId)).toBe(0);
-    });
-
-    it("checks the captcha when it is on, and refuses outright when it should be on but is not configured", async () => {
-      const t = await seed("form-captcha");
-      const refuse = vi.fn(async () => false);
-      expect(await submitPublicForm(db, t.formKey, input(), deps({ captcha: "on", verifyCaptcha: refuse }))).toMatchObject({ ok: false, status: 400 });
-      expect(refuse).toHaveBeenCalled();
-      const accept = vi.fn(async (token: string | undefined) => token === "good");
-      expect(await submitPublicForm(db, t.formKey, input({ captchaToken: "good" }), deps({ captcha: "on", verifyCaptcha: accept }))).toEqual({ ok: true });
-      expect(await submitPublicForm(db, t.formKey, input(), deps({ captcha: "unavailable" }))).toMatchObject({ ok: false, status: 503 });
-      expect(await count("review_requests", t.tenantId)).toBe(1);
-    });
-
-    it("answers 404 for an unknown form without touching the database further", async () => {
-      expect(await submitPublicForm(db, "z".repeat(32), input(), deps())).toMatchObject({ ok: false, status: 404 });
-    });
-
-    it("reads a number without a country code in the source's country", async () => {
-      const t = await seed("form-gb", { country: "GB" });
-      // A number no earlier run used, because one number can only be asked three times a day.
-      const tail = String(Math.floor(Math.random() * 100_000)).padStart(5, "0");
-      await submitPublicForm(db, t.formKey, input({ phone: `07700 9${tail}` }), deps());
-      const customer = await one("select phone from customers where tenant_id = $1", [t.tenantId]);
-      expect(customer.phone).toBe(`447700 9${tail}`.replace(" ", ""));
     });
   });
 

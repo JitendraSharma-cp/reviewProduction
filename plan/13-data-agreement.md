@@ -17,7 +17,7 @@ is signed or any real customer data is stored.
 | Service or project name, event time, an id from the client's system | same | the message text, de-duplication | same |
 | Message delivery status (sent, delivered, read, failed) | WhatsApp | showing the client what happened | same |
 | Whether the review link was opened | our link | the client's dashboard | same. It does not show whether a review was posted. |
-| Private feedback text, the customer's chosen topics and the AI summary | the customer, through our form | alerting the owner, the owner's follow-up | same, and sensitive: shown only to that client's own logins |
+| Private feedback text and the AI summary | the customer, through our form | alerting the owner, the owner's follow-up | same, and sensitive: shown only to that client's own logins |
 | STOP and opt-out requests | WhatsApp | never messaging that number again | kept, so the opt-out is honoured |
 | The client's WhatsApp access token (if they use their own number) | the client | sending from their number | encrypted, deleted on request |
 | Audit trail of changes | the system | accountability | kept |

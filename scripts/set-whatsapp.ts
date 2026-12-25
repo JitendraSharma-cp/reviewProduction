@@ -5,7 +5,8 @@ import { loadEnv } from "../lib/env";
 
 // Sets how a tenant sends WhatsApp messages. Run as the table owner.
 //
-//   TENANT_WA_TOKEN=... npm run tenant:whatsapp -- --tenant <id> --mode own --phone-number-id 123 --template NAME [--alert-template NAME]
+//   TENANT_WA_TOKEN=... npm run tenant:whatsapp -- --tenant <id> --mode own --phone-number-id 123 --template NAME
+//       [--alert-template NAME] [--reply-template NAME] [--resolved-template NAME]
 //       The tenant's own number. The token is read from the TENANT_WA_TOKEN environment variable, never from an argument
 //       (arguments end up in shell history), encrypted, and never shown again.
 //
@@ -23,6 +24,8 @@ async function main() {
   if (!tenantId || !["own", "disabled"].includes(mode ?? "")) throw new Error("Usage: --tenant <id> --mode own|disabled [--template NAME] [--phone-number-id N]");
   const template = option("template") ?? null;
   const alertTemplate = option("alert-template") ?? null;
+  const replyTemplate = option("reply-template") ?? null;
+  const resolvedTemplate = option("resolved-template") ?? null;
   const phoneNumberId = option("phone-number-id") ?? null;
   if (phoneNumberId && !/^\d+$/.test(phoneNumberId)) throw new Error("--phone-number-id must be numeric");
 
@@ -38,11 +41,12 @@ async function main() {
     const exists = await pool.query("select 1 from tenants where id = $1", [tenantId]);
     if (exists.rowCount === 0) throw new Error("No such tenant.");
     await pool.query(
-      `insert into tenant_whatsapp (tenant_id, sender_mode, client_template, phone_number_id, access_token_enc, key_version, alert_template)
-       values ($1, $2, $3, $4, $5, $6, $7)
+      `insert into tenant_whatsapp (tenant_id, sender_mode, client_template, phone_number_id, access_token_enc, key_version, alert_template, reply_template, resolved_template)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        on conflict (tenant_id) do update set sender_mode = excluded.sender_mode, client_template = excluded.client_template,
-         phone_number_id = excluded.phone_number_id, access_token_enc = excluded.access_token_enc, key_version = excluded.key_version, alert_template = coalesce(excluded.alert_template, tenant_whatsapp.alert_template), updated_at = now()`,
-      [tenantId, mode, template, mode === "own" ? phoneNumberId : null, tokenEnc, CURRENT_KEY_VERSION, alertTemplate]
+         phone_number_id = excluded.phone_number_id, access_token_enc = excluded.access_token_enc, key_version = excluded.key_version, alert_template = coalesce(excluded.alert_template, tenant_whatsapp.alert_template),
+         reply_template = coalesce(excluded.reply_template, tenant_whatsapp.reply_template), resolved_template = coalesce(excluded.resolved_template, tenant_whatsapp.resolved_template), updated_at = now()`,
+      [tenantId, mode, template, mode === "own" ? phoneNumberId : null, tokenEnc, CURRENT_KEY_VERSION, alertTemplate, replyTemplate, resolvedTemplate]
     );
     console.log(`WhatsApp for tenant ${tenantId}: mode ${mode}${template ? `, template ${template}` : ""}${tokenEnc ? ", token stored encrypted" : ""}.`);
   } finally {

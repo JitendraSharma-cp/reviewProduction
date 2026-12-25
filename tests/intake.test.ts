@@ -32,7 +32,7 @@ describe.skipIf(!ready)("webhook intake", () => {
     const creds = newSourceCredentials();
     const tenant = (await owner.query("insert into tenants (name) values ($1) returning id", [`intake-test ${label} ${Date.now()}`])).rows[0].id as string;
     tenantIds.push(tenant);
-    await owner.query("insert into tenant_settings (tenant_id, sending_enabled, send_delay_minutes) values ($1, $2, $3)", [tenant, opts.sending ?? false, opts.delay ?? 120]);
+    await owner.query("insert into tenant_settings (tenant_id, sending_enabled, send_delay_seconds) values ($1, $2, $3::int * 60)", [tenant, opts.sending ?? false, opts.delay ?? 120]);
     const source = (
       await owner.query("insert into tenant_sources (tenant_id, type, name, public_key, secret_hash) values ($1, 'webhook', 'PMS', $2, $3) returning id", [tenant, creds.publicKey, creds.secretHash])
     ).rows[0].id as string;
@@ -181,7 +181,7 @@ describe.skipIf(!ready)("webhook intake", () => {
 
     it("reads other number formats and nested, camelCase payloads", async () => {
       const t = await seedTenant("shapes");
-      const res = await post(t, { data: { invoiceId: "N-1", status: "Paid", client: { name: "Rohan Mehta", phone: "98765 43211" }, projectName: "Site" } });
+      const res = await post(t, { data: { invoiceId: "N-1", status: "Paid", client: { name: "Rohan Mehta", phone: "91 98765 43211" }, projectName: "Site" } });
       expect(res.status).toBe(200);
       expect((await one("select phone from customers where tenant_id = $1", [t.tenantId])).phone).toBe("919876543211");
     });
@@ -189,7 +189,7 @@ describe.skipIf(!ready)("webhook intake", () => {
     it("uses the source's field mapping", async () => {
       const t = await seedTenant("mapping");
       await owner.query(`update tenant_sources set field_mapping = '{"externalId":"ref","name":"guest.who","phone":"guest.mobile"}' where id = $1`, [t.sourceId]);
-      const res = await post(t, { event: "paid", ref: "R-1", guest: { who: "Meera", mobile: "9876543212" } });
+      const res = await post(t, { event: "paid", ref: "R-1", guest: { who: "Meera", mobile: "919876543212" } });
       expect(res.status).toBe(200);
       expect(await one("select name, phone from customers where tenant_id = $1", [t.tenantId])).toEqual({ name: "Meera", phone: "919876543212" });
       expect((await one("select external_id from inbox_events where tenant_id = $1", [t.tenantId])).external_id).toBe("R-1");
@@ -214,11 +214,12 @@ describe.skipIf(!ready)("webhook intake", () => {
       expect(await count("review_requests", b.tenantId)).toBe(1);
     });
 
-    it("treats an identical body with no event id as a duplicate", async () => {
+    it("asks again every time when the sender gives no event id (nothing blocks a repeat)", async () => {
       const t = await seedTenant("noid");
-      const body = { client_name: "Ananya Desai", phone: "9876543210", status: "paid" };
+      const body = { client_name: "Ananya Desai", phone: "919876543210", status: "paid" };
       expect((await (await post(t, body)).json()).status).toBe("held");
-      expect((await (await post(t, body)).json()).status).toBe("duplicate");
+      expect((await (await post(t, body)).json()).status).toBe("held");
+      expect(await count("review_requests", t.tenantId)).toBe(2);
     });
 
     it("finishes an event that was saved but never processed when the sender retries", async () => {
@@ -231,7 +232,7 @@ describe.skipIf(!ready)("webhook intake", () => {
 
     it("lets a replay fix an event that was rejected, using the stored payload and the corrected mapping", async () => {
       const t = await seedTenant("replay");
-      const payload = { event: "invoice.paid", event_id: "RP-1", client_name: "Kabir", contact: { mobile: "9876543213" } };
+      const payload = { event: "invoice.paid", event_id: "RP-1", client_name: "Kabir", contact: { mobile: "919876543213" } };
       const first = await post(t, payload);
       expect(first.status).toBe(422);
       expect(await first.json()).toMatchObject({ ok: false, field: "phone" });
@@ -240,7 +241,7 @@ describe.skipIf(!ready)("webhook intake", () => {
       expect(stored.error).toMatch(/No WhatsApp number/);
       expect(await count("review_requests", t.tenantId)).toBe(0);
 
-      const fixed: ReplaySource = { sourceId: t.sourceId, tenantId: t.tenantId, fieldMapping: { phone: "contact.mobile" }, triggerRule: {}, defaultCountry: "IN" };
+      const fixed: ReplaySource = { sourceId: t.sourceId, tenantId: t.tenantId, fieldMapping: { phone: "contact.mobile" }, triggerRule: {} };
       const result = await replayEvent(db, fixed, stored.id);
       expect(result.outcome).toBe("accepted");
       expect(await count("review_requests", t.tenantId)).toBe(1);
@@ -266,16 +267,26 @@ describe.skipIf(!ready)("webhook intake", () => {
       expect((await (await post(t, paid("T-2", { event: "project.delivered" }))).json()).status).toBe("held");
     });
 
-    it("rejects an event with no client name or an unreadable number with 422, and stores it", async () => {
+    it("rejects an event with an unreadable or missing number with 422, and stores it", async () => {
       const t = await seedTenant("invalid");
-      const noName = await post(t, paid("V-1", { client_name: "" }));
-      expect(noName.status).toBe(422);
-      expect(await noName.json()).toMatchObject({ field: "name" });
       const badPhone = await post(t, paid("V-2", { whatsapp_number: "12" }));
       expect(badPhone.status).toBe(422);
       expect(await badPhone.json()).toMatchObject({ field: "phone" });
+      const noPhone = await post(t, paid("V-3", { whatsapp_number: "" }));
+      expect(noPhone.status).toBe(422);
+      expect(await noPhone.json()).toMatchObject({ field: "phone" });
       expect(await count("inbox_events", t.tenantId)).toBe(2);
       expect(await count("review_requests", t.tenantId)).toBe(0);
+    });
+
+    it("accepts an event that carries nothing but a number and a status", async () => {
+      const t = await seedTenant("bare");
+      const res = await post(t, { phone: "919876543210", status: "Paid" });
+      expect(res.status).toBe(200);
+      expect((await res.json()).status).toBe("held");
+      const [c] = (await owner.query("select name from customers where tenant_id = $1", [t.tenantId])).rows;
+      expect(c.name).toBe("there");
+      expect((await owner.query("select service_label from review_requests where tenant_id = $1", [t.tenantId])).rows[0].service_label).toBeNull();
     });
 
     it("does not message a customer on the STOP list", async () => {

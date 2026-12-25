@@ -7,7 +7,14 @@ import { adminActor, createTenant, deleteTenant, deleteUser, inviteMember, invit
 import { replayStoredEvent } from "@/lib/admin/replay";
 import { requireAdmin } from "@/lib/auth/session";
 import { getAdminPool } from "@/lib/db/app";
-import { ADMIN_MAX_DELAY_MINUTES, saveSettings, setSending } from "@/lib/settings";
+import { loadAiConfig, testAi, type AiConfig } from "@/lib/ai/config";
+import { loadPlatformAi, savePlatformAi } from "@/lib/ai/platform";
+import { saveAi, saveDefaults, saveForm, saveProfile } from "@/lib/business-settings";
+import { ensureQuickMessages } from "@/lib/ai/quick";
+import { TEXT_FIELDS } from "@/lib/form";
+import { withTenant } from "@/lib/db/tenant";
+import { previewSample } from "@/lib/admin/preview";
+import { ADMIN_MAX_DELAY_SECONDS, delaySecondsOf, saveSettings, setSending } from "@/lib/settings";
 
 // Every action starts by checking the super admin session again: a page being hidden is not protection, and an action can be
 // called directly. The business always comes from the form and is checked as a UUID by the library; the connection is the
@@ -40,9 +47,128 @@ export async function createTenantAction(_: ActionState, form: FormData): Promis
 export async function saveSettingsAction(_: ActionState, form: FormData): Promise<ActionState> {
   const admin = await requireAdmin();
   try {
-    const result = await saveSettings(admin.db, tenantOf(form), { placeId: text(form, "placeId"), ownerPhone: text(form, "ownerPhone"), delayMinutes: text(form, "delayMinutes") }, adminActor(admin.userId), { maxDelayMinutes: ADMIN_MAX_DELAY_MINUTES });
+    const result = await saveSettings(admin.db, tenantOf(form), { placeId: text(form, "placeId"), ownerPhone: text(form, "ownerPhone"), defaultCountry: text(form, "country"), delaySeconds: delaySecondsOf(form) }, adminActor(admin.userId), { maxDelaySeconds: ADMIN_MAX_DELAY_SECONDS });
     revalidatePath(`/admin/tenants/${text(form, "tenantId")}`);
     return result.ok ? { message: "Settings saved." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function saveDefaultsAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await saveDefaults(admin.db, tenantOf(form), { customerName: text(form, "customerName"), serviceLabel: text(form, "serviceLabel") }, adminActor(admin.userId));
+    revalidatePath(`/admin/tenants/${text(form, "tenantId")}`);
+    return result.ok ? { message: "Saved." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function saveProfileAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await saveProfile(admin.db, tenantOf(form), { businessType: text(form, "businessType"), services: form.getAll("services").map(String) }, adminActor(admin.userId));
+    revalidatePath(`/admin/tenants/${text(form, "tenantId")}`, "layout");
+    return result.ok ? { message: "Saved." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function saveFormAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const raw: Record<string, unknown> = Object.fromEntries(TEXT_FIELDS.map((field) => [field, text(form, field)]));
+    raw.quickMessages = form.getAll("quickMessages").map(String);
+    raw.showGoogle = form.get("showGoogle") === "on";
+    raw.accent = text(form, "accent");
+    raw.autoReply = form.get("autoReply") === "on";
+    const result = await saveForm(admin.db, tenantOf(form), raw, adminActor(admin.userId));
+    revalidatePath(`/admin/tenants/${text(form, "tenantId")}/form`);
+    return result.ok ? { message: "The form is saved. Customers see it from now on." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Asks the AI for one business's three one-tap messages. The page binds the business to it. */
+export async function suggestQuickForAction(tenantId: string): Promise<{ messages: string[] } | { error: string }> {
+  const admin = await requireAdmin();
+  if (!UUID.test(tenantId)) return { error: "Missing business." };
+  try {
+    const messages = await ensureQuickMessages(admin.db, tenantId, { force: true });
+    if (!messages) return { error: "The AI did not answer. Check the AI settings, or write your own." };
+    revalidatePath(`/admin/tenants/${tenantId}/form`);
+    return { messages };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Something went wrong." };
+  }
+}
+
+export async function saveAiAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await saveAi(
+      admin.db,
+      tenantOf(form),
+      { enabled: form.get("enabled") === "on", provider: text(form, "provider"), key: text(form, "key"), removeKey: form.get("removeKey") === "on", model: text(form, "model"), fallbackModel: text(form, "fallbackModel") },
+      adminActor(admin.userId)
+    );
+    revalidatePath(`/admin/tenants/${text(form, "tenantId")}`);
+    return result.ok ? { message: "AI settings saved." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Sends one made-up note through the settings that apply to this business, so a wrong key shows up now. */
+export async function testAiAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const tenantId = tenantOf(form);
+    const config = await withTenant(admin.db, tenantId, (tx) => loadAiConfig(tx, tenantId, adminActor(admin.userId)));
+    const result = await testAi(config);
+    return result.ok ? { message: result.message } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function savePlatformAiAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await savePlatformAi(
+      admin.db,
+      { provider: text(form, "provider"), key: text(form, "key"), removeKey: form.get("removeKey") === "on", model: text(form, "model"), fallbackModel: text(form, "fallbackModel") },
+      adminActor(admin.userId)
+    );
+    revalidatePath("/admin/ai");
+    return result.ok ? { message: "The platform's AI service is saved." } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function testPlatformAiAction(): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const platform = await loadPlatformAi(admin.db);
+    if (!platform) return { error: "No platform AI service is set up yet." };
+    const config: AiConfig = { enabled: true, provider: platform.provider, apiKey: platform.apiKey, model: platform.model, fallbackModel: platform.fallbackModel, via: "platform" };
+    const result = await testAi(config);
+    return result.ok ? { message: result.message } : { error: result.error };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function previewPayloadAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const admin = await requireAdmin();
+  try {
+    const result = await previewSample(admin.db, tenantOf(form), text(form, "sourceId"), text(form, "sample"));
+    return "error" in result ? { error: result.error } : { preview: result.preview };
   } catch (error) {
     return fail(error);
   }
@@ -77,7 +203,7 @@ export async function setStatusAction(_: ActionState, form: FormData): Promise<A
 export async function saveWhatsappAction(_: ActionState, form: FormData): Promise<ActionState> {
   const admin = await requireAdmin();
   try {
-    const result = await saveWhatsapp(admin.db, tenantOf(form), { mode: text(form, "mode"), clientTemplate: text(form, "clientTemplate"), alertTemplate: text(form, "alertTemplate"), phoneNumberId: text(form, "phoneNumberId"), token: text(form, "token") }, adminActor(admin.userId));
+    const result = await saveWhatsapp(admin.db, tenantOf(form), { mode: text(form, "mode"), clientTemplate: text(form, "clientTemplate"), alertTemplate: text(form, "alertTemplate"), replyTemplate: text(form, "replyTemplate"), resolvedTemplate: text(form, "resolvedTemplate"), phoneNumberId: text(form, "phoneNumberId"), token: text(form, "token") }, adminActor(admin.userId));
     revalidatePath(`/admin/tenants/${text(form, "tenantId")}`);
     return result.ok ? { message: "WhatsApp settings saved." } : { error: result.error };
   } catch (error) {
@@ -108,7 +234,7 @@ export async function saveSourceAction(_: ActionState, form: FormData): Promise<
     } catch {
       return { error: "The mapping and the trigger rule must be valid JSON." };
     }
-    const result = await saveSource(admin.db, tenantOf(form), text(form, "sourceId"), { enabled: form.get("enabled") === "on", defaultCountry: text(form, "defaultCountry") || "IN", fieldMapping, triggerRule }, adminActor(admin.userId));
+    const result = await saveSource(admin.db, tenantOf(form), text(form, "sourceId"), { enabled: form.get("enabled") === "on", fieldMapping, triggerRule }, adminActor(admin.userId));
     revalidatePath(`/admin/tenants/${text(form, "tenantId")}`);
     return result.ok ? { message: "Source saved." } : { error: result.error };
   } catch (error) {

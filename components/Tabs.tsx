@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 
 export interface TabItem {
   href: string;
@@ -10,24 +11,31 @@ export interface TabItem {
   exact?: boolean;
 }
 
-/** The row of tabs inside one business. */
-export function Tabs({ items }: { items: TabItem[] }) {
+/** The row of tabs inside one business. On a narrow screen it scrolls sideways and keeps the current tab in view. */
+export function Tabs({ items, label = "Business" }: { items: TabItem[]; label?: string }) {
   const path = usePathname();
+  const current = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    current.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [path]);
   return (
-    <nav className="mb-5 flex flex-wrap gap-1 border-b border-gray-200 text-sm" aria-label="Business">
-      {items.map((item) => {
-        const active = item.exact ? path === item.href : path === item.href || path.startsWith(`${item.href}/`);
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={active ? "page" : undefined}
-            className={`-mb-px border-b-2 px-3 py-2 ${active ? "border-gray-900 font-semibold text-gray-950" : "border-transparent text-gray-600 hover:text-gray-950"}`}
-          >
-            {item.label}
-          </Link>
-        );
-      })}
-    </nav>
+    <div className="relative mb-6 border-b border-slate-200">
+      <nav className="thin-scroll -mb-px flex gap-1 overflow-x-auto whitespace-nowrap text-sm" aria-label={label}>
+        {items.map((item) => {
+          const active = item.exact ? path === item.href : path === item.href || path.startsWith(`${item.href}/`);
+          return (
+            <Link
+              key={item.href}
+              ref={active ? current : undefined}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={`shrink-0 border-b-2 px-3.5 py-3 font-medium transition-colors ${active ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800"}`}
+            >
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
   );
 }

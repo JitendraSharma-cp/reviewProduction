@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { ActionForm } from "@/components/ActionForm";
+import { Field, IconInput } from "@/components/forms";
 import { Badge, Card, Cell, inputClass, Notice, Table } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth/session";
 import { memberships, tenants, users } from "@/lib/db/schema";
@@ -24,25 +25,31 @@ export default async function People({ params }: { params: Promise<{ id: string 
 
   return (
     <Card>
-      <Table head={["Name", "Email", "Role", "Status", ""]} empty="Nobody has joined yet. Invite the owner below.">
+      <Table head={["Person", "Access", ""]} empty="Nobody has joined yet. Invite the owner below.">
         {members.map((m) => (
           <tr key={m.userId}>
-            <Cell>{m.name}</Cell>
-            <Cell>{m.email}</Cell>
-            <Cell>{m.role}</Cell>
             <Cell>
-              <Badge tone={m.active ? "green" : "amber"}>{m.active ? "active" : "disabled"}</Badge>
+              <span className="block min-w-0 text-left">
+                <span className="block font-medium text-slate-900">{m.name}</span>
+                <span className="block break-all text-xs text-slate-500">{m.email}</span>
+              </span>
             </Cell>
             <Cell>
-              <div className="flex flex-wrap gap-2">
-                <ActionForm action={memberActiveAction} submit={m.active ? "Disable" : "Enable"} danger={m.active}>
+              <span className="inline-flex flex-wrap items-center gap-2">
+                <span className="capitalize">{m.role}</span>
+                <Badge tone={m.active ? "green" : "amber"}>{m.active ? "active" : "disabled"}</Badge>
+              </span>
+            </Cell>
+            <Cell>
+              <div className="flex flex-wrap items-start justify-end gap-2">
+                <ActionForm action={resetLinkAction} submit="Reset password" quiet>
+                  {hidden}
+                  <input type="hidden" name="userId" value={m.userId} />
+                </ActionForm>
+                <ActionForm action={memberActiveAction} submit={m.active ? "Disable" : "Enable"} quiet>
                   {hidden}
                   <input type="hidden" name="userId" value={m.userId} />
                   <input type="hidden" name="active" value={m.active ? "0" : "1"} />
-                </ActionForm>
-                <ActionForm action={resetLinkAction} submit="Reset password link">
-                  {hidden}
-                  <input type="hidden" name="userId" value={m.userId} />
                 </ActionForm>
                 <ActionForm action={deleteUserAction} submit="Delete" danger confirm={`Delete ${m.email}? Their account is removed for good and they can no longer sign in.`}>
                   {hidden}
@@ -55,19 +62,19 @@ export default async function People({ params }: { params: Promise<{ id: string 
       </Table>
       <div className="mt-4 border-t border-gray-100 pt-4">
         <Notice tone="blue">An invite link works once and expires in 3 days. Send it to the person yourself (email or WhatsApp).</Notice>
-        <ActionForm action={inviteAction} submit="Make an invite link">
+        <ActionForm action={inviteAction} submit="Make an invite link" className="mt-4 space-y-4">
           {hidden}
-          <label className="block text-sm font-medium">
-            Email
-            <input name="email" type="email" required autoComplete="off" className={inputClass} />
-          </label>
-          <label className="block text-sm font-medium">
-            Role
-            <select name="role" className={inputClass}>
-              <option value="owner">Owner (changes settings)</option>
-              <option value="staff">Staff (adds customers, views)</option>
-            </select>
-          </label>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_16rem]">
+            <Field label="Email">
+              <IconInput icon="user" name="email" type="email" required autoComplete="off" placeholder="owner@business.com" />
+            </Field>
+            <Field label="Role">
+              <select name="role" className={inputClass}>
+                <option value="owner">Owner (changes settings)</option>
+                <option value="staff">Staff (adds customers, views)</option>
+              </select>
+            </Field>
+          </div>
         </ActionForm>
       </div>
     </Card>

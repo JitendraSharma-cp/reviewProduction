@@ -8,9 +8,9 @@ row-level security (RLS). Application code is the first defence. RLS is the safe
 | Table | Purpose | Key columns |
 |---|---|---|
 | `tenants` | One row per client business | id, name, status (active/paused), created_at |
-| `tenant_settings` | Behaviour per tenant | tenant_id, google_place_id, send_delay_minutes, language, consent_mode ("client_collects"), owner_alert_phone, sending_enabled, message wording |
+| `tenant_settings` | Behaviour per tenant | tenant_id, google_place_id, send_delay_seconds, language, consent_mode ("client_collects"), owner_alert_phone, sending_enabled, message wording |
 | `tenant_whatsapp` | WhatsApp credentials per tenant | tenant_id, phone_number_id, access_token_enc, key_version, client_template, alert_template, template_category (last known), sender_mode (own / shared CreatPix / disabled) |
-| `tenant_sources` | One row per way data comes in | tenant_id, type (webhook / sheet / csv / quick_add / qr_form / poll), public_key, secret_hash, field_mapping (JSON), trigger_rule (JSON), default_country, enabled |
+| `tenant_sources` | One row per way data comes in | tenant_id, type (webhook / sheet / csv / quick_add / poll), public_key, secret_hash, field_mapping (JSON), trigger_rule (JSON), enabled |
 | `users` | Dashboard accounts (managed by Better Auth) | id, email, password hash, 2FA state |
 | `memberships` | Who belongs to which tenant, and as what | user_id, tenant_id (null for super admin), role (super_admin / owner / staff) |
 | `inbox_events` | Every inbound event, raw | tenant_id, source_id, external_id, raw_payload, status (received / processed / failed / duplicate / held), received_at. **Unique on (tenant_id, source_id, external_id).** |
@@ -70,6 +70,11 @@ New tables: `users`, `sessions`, `accounts`, `verifications`, `two_factors`, `au
 service), plus `memberships` (one per user: `super_admin` with no tenant, or `owner` / `staff` of one tenant; a check
 constraint enforces it) and `invites` (kind `invite` or `reset`, only the SHA-256 of the token is stored, expiry, `used_at`).
 
+- **Per-business settings (migration 0011), all on `tenant_settings`:** `default_customer_name` (default "there"),
+  `default_service_label`, `default_country` (default IN, migration 0014), `ai_enabled`,
+  `gemini_key_enc` (+ `gemini_key_version`), `gemini_model`, `gemini_fallback_model`. The Gemini key is encrypted exactly like the
+  WhatsApp token (AES-256-GCM, per-business key, field name bound in) and each read is written to `secret_access_log`. It lives on
+  `tenant_settings` and not in `tenant_whatsapp`, so the owner role can set it without being given write access to the sender.
 - **Auth tables have no row-level security.** They are not tenant data and only server code reads them. `app_user` can read and
   write them, `admin_user` cannot write them. Every page re-reads the user and the tenant on each request, so a paused business or a
   disabled member is locked out at once.

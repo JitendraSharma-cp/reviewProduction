@@ -1,3 +1,114 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 5rem;
+  }
+  body {
+    @apply bg-slate-50 text-slate-900;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: rgb(99 102 241 / 0.25);
+  }
+  :focus-visible {
+    outline: 2px solid #4f46e5;
+    outline-offset: 2px;
+    border-radius: 0.375rem;
+  }
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+  }
+  /* Inputs read at 16px on phones, so iOS does not zoom the page when one is focused. */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    @apply h-4 w-4 rounded border-slate-300 text-brand-600;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /* Tables turn into a stack of cards on a phone: each cell shows its column name (data-label) beside its value. */
+  @media (max-width: 767px) {
+    .rtable thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .rtable,
+    .rtable tbody,
+    .rtable tr,
+    .rtable td {
+      display: block;
+      width: 100%;
+    }
+    .rtable tr {
+      margin-bottom: 0.75rem;
+      padding: 0.375rem 0;
+      border-radius: 0.875rem;
+      background: #f8fafc;
+      border: 1px solid #eef2f7;
+    }
+    .rtable td {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.375rem 0.875rem;
+      text-align: right;
+      max-width: none;
+    }
+    .rtable td::before {
+      content: attr(data-label);
+      flex-shrink: 0;
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: #64748b;
+    }
+    .rtable td:empty {
+      display: none;
+    }
+    /* The first column names the row, so it heads the card without a column name beside it. */
+    .rtable td:first-child {
+      justify-content: flex-start;
+      text-align: left;
+      padding-bottom: 0.5rem;
+    }
+    .rtable td:first-child::before {
+      content: none;
+    }
+  }
+  .thin-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+  .sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+  }
+}

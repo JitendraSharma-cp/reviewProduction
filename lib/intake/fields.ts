@@ -62,6 +62,8 @@ function pick(roots: Obj[], mapped: string | undefined, field: FieldName): strin
 export interface ExtractedFields {
   /** The sender's id for the event. Falls back to a hash of the body when the sender gives none. */
   externalId: string;
+  /** False when the sender gave no id of its own. Such events cannot be told apart from repeats by id. */
+  idGiven: boolean;
   name: string;
   /** WhatsApp format, or "" when missing or unreadable. */
   phone: string;
@@ -84,6 +86,7 @@ export function extractFields(payload: unknown, mapping: FieldMapping, defaultCo
   const id = cleanText(pick(roots, mapping.externalId, "externalId"), 120);
   return {
     externalId: id || `hash:${createHash("sha256").update(rawBody).digest("hex").slice(0, 32)}`,
+    idGiven: id !== "",
     name: cleanText(pick(roots, mapping.name, "name"), 80),
     phone: normalizePhone(rawPhone, defaultCountry),
     phoneGiven: rawPhone !== "",

@@ -9,7 +9,7 @@ import { withTenant } from "@/lib/db/tenant";
 import { decryptSecret } from "@/lib/crypto/secrets";
 import { hashSecret } from "@/lib/intake/credentials";
 import { sameOrigin } from "@/lib/origin";
-import { ADMIN_MAX_DELAY_MINUTES, OWNER_MAX_DELAY_MINUTES, parsePlaceId, saveSettings, setSending } from "@/lib/settings";
+import { ADMIN_MAX_DELAY_SECONDS, MIN_DELAY_SECONDS, OWNER_MAX_DELAY_SECONDS, delaySecondsOf, describeDelay, parsePlaceId, saveSettings, setSending } from "@/lib/settings";
 import { adminReady, openTestDb, stamp, type TestDb } from "./helpers/db";
 import { seedRequest, seedTenant } from "./helpers/seed";
 
@@ -140,12 +140,21 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
     return made;
   };
 
+  it("leaves nothing behind when creating a business fails part way", async () => {
+    const name = `p7-test halfway ${stamp}`;
+    const broken = { query: async () => Promise.reject(new Error("sources failed")) };
+    await expect(createTenant(admin(), broken as never, name, actor)).rejects.toThrow("sources failed");
+    expect((await t.owner.query("select 1 from tenants where name = $1", [name])).rowCount).toBe(0);
+  });
+
   it("a super admin creates a business with its four sources, settings and an audit line, and the secret is only a hash in the database", async () => {
     const made = await make("create");
     expect(made.webhookKey).toBeTruthy();
     expect(made.webhookSecret).toMatch(/^whs_/);
-    const sources = (await t.owner.query("select type, secret_hash from tenant_sources where tenant_id = $1 order by type", [made.tenantId])).rows;
-    expect(sources.map((s) => s.type).sort()).toEqual(["csv", "qr_form", "quick_add", "webhook"]);
+    const sources = (await t.owner.query("select type, secret_hash, enabled from tenant_sources where tenant_id = $1 order by type", [made.tenantId])).rows;
+    expect(sources.map((s) => s.type).sort()).toEqual(["csv", "quick_add", "sheet", "webhook"]);
+    // The Google Sheet is there but off until a super admin gives the business the feature.
+    expect(sources.find((s) => s.type === "sheet").enabled).toBe(false);
     expect(sources.find((s) => s.type === "webhook").secret_hash).toBe(hashSecret(made.webhookSecret!));
     expect((await one("select sending_enabled from tenant_settings where tenant_id = $1", [made.tenantId])).sending_enabled).toBe(false);
     expect((await one("select actor from audit_log where tenant_id = $1 and action = 'tenant.created'", [made.tenantId])).actor).toBe(actor);
@@ -154,14 +163,40 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
 
   it("settings: the owner's delay limit is tighter than the admin's, and bad values are refused with a reason", async () => {
     const { tenantId } = await make("settings");
-    const good = { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "9811122233", delayMinutes: 30 };
-    expect(await saveSettings(t.db, tenantId, good, "user:o", { maxDelayMinutes: OWNER_MAX_DELAY_MINUTES })).toEqual({ ok: true });
-    expect(await one("select google_place_id, owner_alert_phone, send_delay_minutes from tenant_settings where tenant_id = $1", [tenantId])).toEqual({ google_place_id: "ChIJk-6QF66bXjkRJhE1lPArl4U", owner_alert_phone: "919811122233", send_delay_minutes: 30 });
-    expect(await saveSettings(t.db, tenantId, { ...good, delayMinutes: OWNER_MAX_DELAY_MINUTES + 1 }, "user:o", { maxDelayMinutes: OWNER_MAX_DELAY_MINUTES })).toMatchObject({ ok: false, error: expect.stringContaining("at most") });
-    expect(await saveSettings(admin(), tenantId, { ...good, delayMinutes: OWNER_MAX_DELAY_MINUTES + 1 }, actor, { maxDelayMinutes: ADMIN_MAX_DELAY_MINUTES })).toEqual({ ok: true });
-    expect(await saveSettings(t.db, tenantId, { ...good, ownerPhone: "12" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false, error: expect.stringContaining("WhatsApp") });
-    expect(await saveSettings(t.db, tenantId, { ...good, placeId: "no good!" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false, error: expect.stringContaining("Place ID") });
-    expect(await saveSettings(t.db, tenantId, { ...good, delayMinutes: "abc" }, "user:o", { maxDelayMinutes: 100 })).toMatchObject({ ok: false });
+    const good = { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "919811122233", delaySeconds: 1800 };
+    expect(await saveSettings(t.db, tenantId, good, "user:o", { maxDelaySeconds: OWNER_MAX_DELAY_SECONDS })).toEqual({ ok: true });
+    expect(await one("select google_place_id, owner_alert_phone, send_delay_seconds from tenant_settings where tenant_id = $1", [tenantId])).toEqual({ google_place_id: "ChIJk-6QF66bXjkRJhE1lPArl4U", owner_alert_phone: "919811122233", send_delay_seconds: 1800 });
+    expect(await saveSettings(t.db, tenantId, { ...good, delaySeconds: OWNER_MAX_DELAY_SECONDS + 1 }, "user:o", { maxDelaySeconds: OWNER_MAX_DELAY_SECONDS })).toMatchObject({ ok: false, error: expect.stringContaining("at most") });
+    expect(await saveSettings(admin(), tenantId, { ...good, delaySeconds: OWNER_MAX_DELAY_SECONDS + 1 }, actor, { maxDelaySeconds: ADMIN_MAX_DELAY_SECONDS })).toEqual({ ok: true });
+    expect(await saveSettings(t.db, tenantId, { ...good, ownerPhone: "12" }, "user:o", { maxDelaySeconds: 6000 })).toMatchObject({ ok: false, error: expect.stringContaining("WhatsApp") });
+    expect(await saveSettings(t.db, tenantId, { ...good, placeId: "no good!" }, "user:o", { maxDelaySeconds: 6000 })).toMatchObject({ ok: false, error: expect.stringContaining("Place ID") });
+    expect(await saveSettings(t.db, tenantId, { ...good, delaySeconds: "abc" }, "user:o", { maxDelaySeconds: 6000 })).toMatchObject({ ok: false });
+    // The country picked here is the one a number without a country code is read in.
+    expect(await saveSettings(t.db, tenantId, { ...good, defaultCountry: "GB", ownerPhone: "07700 900123" }, "user:o", { maxDelaySeconds: OWNER_MAX_DELAY_SECONDS })).toEqual({ ok: true });
+    expect(await one("select default_country, owner_alert_phone from tenant_settings where tenant_id = $1", [tenantId])).toEqual({ default_country: "GB", owner_alert_phone: "447700900123" });
+  });
+
+  it("settings: the wait is at least 10 seconds, and the hours, minutes and seconds boxes add up", async () => {
+    const { tenantId } = await make("delay");
+    const base = { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "" };
+    expect(await saveSettings(t.db, tenantId, { ...base, delaySeconds: MIN_DELAY_SECONDS - 1 }, "user:o", { maxDelaySeconds: OWNER_MAX_DELAY_SECONDS })).toMatchObject({ ok: false, error: expect.stringContaining("at least 10 seconds") });
+    expect(await saveSettings(t.db, tenantId, { ...base, delaySeconds: MIN_DELAY_SECONDS }, "user:o", { maxDelaySeconds: OWNER_MAX_DELAY_SECONDS })).toEqual({ ok: true });
+    expect((await one("select send_delay_seconds from tenant_settings where tenant_id = $1", [tenantId])).send_delay_seconds).toBe(10);
+
+    const form = new FormData();
+    form.set("delayHours", "1");
+    form.set("delayMinutes", "2");
+    form.set("delaySeconds", "3");
+    expect(delaySecondsOf(form)).toBe(3723);
+    const blank = new FormData();
+    blank.set("delayHours", "");
+    blank.set("delaySeconds", "30");
+    expect(delaySecondsOf(blank)).toBe(30);
+    const bad = new FormData();
+    bad.set("delaySeconds", "abc");
+    expect(Number.isNaN(delaySecondsOf(bad))).toBe(true);
+    expect(describeDelay(3723)).toBe("1 hour 2 minutes 3 seconds");
+    expect(describeDelay(10)).toBe("10 seconds");
   });
 
   it("sending: cannot be turned on without a Place ID; turning it on releases held requests once, off holds nothing back", async () => {
@@ -170,7 +205,7 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
     expect(await setSending(t.db, tenantId, true, "user:o")).toMatchObject({ ok: false, error: expect.stringContaining("Place ID") });
     expect((await one("select sending_enabled from tenant_settings where tenant_id = $1", [tenantId])).sending_enabled).toBe(false);
 
-    await saveSettings(t.db, tenantId, { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "", delayMinutes: 5 }, "user:o", { maxDelayMinutes: 100 });
+    await saveSettings(t.db, tenantId, { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "", delaySeconds: 300 }, "user:o", { maxDelaySeconds: 6000 });
     expect(await setSending(t.db, tenantId, true, "user:o")).toEqual({ ok: true, released: 1 });
     expect((await one("select status from review_requests where id = $1", [held.requestId])).status).toBe("scheduled");
     expect((await one("select count(*)::int as n from jobs where tenant_id = $1 and type = 'send_request'", [tenantId])).n).toBe(1);
@@ -213,14 +248,13 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
     expect(JSON.stringify((await t.owner.query("select after from audit_log where tenant_id = $1", [made.tenantId])).rows)).not.toContain(rotated!.secret);
   });
 
-  it("source settings are validated: unknown mapping fields, bad country and bad rules are refused", async () => {
+  it("source settings are validated: unknown mapping fields and bad rules are refused", async () => {
     const made = await make("source");
     const source = (await one("select id from tenant_sources where tenant_id = $1 and type = 'webhook'", [made.tenantId])).id as string;
-    const ok = { enabled: true, defaultCountry: "gb", fieldMapping: { phone: "data.mobile" }, triggerRule: { anyOf: ["invoice.paid"] } };
+    const ok = { enabled: true, fieldMapping: { phone: "data.mobile" }, triggerRule: { anyOf: ["invoice.paid"] } };
     expect(await saveSource(admin(), made.tenantId, source, ok, actor)).toEqual({ ok: true });
-    expect(await one("select default_country, field_mapping, trigger_rule from tenant_sources where id = $1", [source])).toEqual({ default_country: "GB", field_mapping: { phone: "data.mobile" }, trigger_rule: { anyOf: ["invoice.paid"] } });
+    expect(await one("select field_mapping, trigger_rule from tenant_sources where id = $1", [source])).toEqual({ field_mapping: { phone: "data.mobile" }, trigger_rule: { anyOf: ["invoice.paid"] } });
     expect(await saveSource(admin(), made.tenantId, source, { ...ok, fieldMapping: { nonsense: "x" } }, actor)).toMatchObject({ ok: false, error: expect.stringContaining("Unknown field") });
-    expect(await saveSource(admin(), made.tenantId, source, { ...ok, defaultCountry: "India" }, actor)).toMatchObject({ ok: false });
     expect(await saveSource(admin(), made.tenantId, source, { ...ok, triggerRule: { evil: 1 } }, actor)).toMatchObject({ ok: false });
     expect(await saveSource(admin(), made.tenantId, "00000000-0000-4000-8000-000000000000", ok, actor)).toMatchObject({ ok: false, error: "No such source." });
   });
@@ -250,6 +284,8 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
 
   it("a sheet connection is made once, shows its secret once, and a new secret replaces it", async () => {
     const { tenantId } = await make("sheet");
+    // A super admin gives the business the feature: its sheet source is switched on, with no secret yet.
+    await t.owner.query("update tenant_sources set enabled = true where tenant_id = $1 and type = 'sheet'", [tenantId]);
     const first = await connectSheet(t.db, tenantId, "user:o");
     expect(first).toMatchObject({ created: true, secret: expect.stringMatching(/^whs_/) });
     const again = await connectSheet(t.db, tenantId, "user:o");
@@ -286,7 +322,7 @@ describe.skipIf(!adminReady)("dashboards and settings", () => {
   it("feedback lists carry the AI fields to the owner, and the admin list masks phone numbers", async () => {
     const { tenantId } = await make("feedback");
     const req = await seedRequest(t, tenantId, { name: "Pat Customer", status: "escalated", job: false });
-    await t.owner.query("insert into escalations (tenant_id, request_id, chips, note, ai_summary, urgency, suggested_reply, ai_source, owner_alert_status) values ($1, $2, '{Price or billing}', 'Overcharged', 'Billing dispute.', 'high', 'Sorry about that.', 'rule-based', 'sent')", [tenantId, req.requestId]);
+    await t.owner.query("insert into escalations (tenant_id, request_id, note, ai_summary, urgency, suggested_reply, ai_source, owner_alert_status) values ($1, $2, 'Overcharged', 'Billing dispute.', 'high', 'Sorry about that.', 'rule-based', 'sent')", [tenantId, req.requestId]);
     await t.owner.query("insert into message_sends (tenant_id, request_id, send_key, template, status) values ($1, $2, $3, 'tpl', 'unknown')", [tenantId, req.requestId, `req:${req.requestId}:1`]);
 
     const mine = await listFeedback(t.db, tenantId, 1);

@@ -32,7 +32,7 @@ const tooMany = (retryAfter: number) =>
  *   404  no such source (also when it is switched off, so the answer reveals nothing)
  *   413  body too large
  *   429  too many wrong secrets from one address, or the source sends faster than its limit (Retry-After says when)
- *   422  the event has no usable name or WhatsApp number (it is still stored, for replay)
+ *   422  the event has no usable WhatsApp number (it is still stored, for replay). A missing name or service is not an error.
  *   500  something broke on our side; the sender may retry and the event is picked up again
  */
 export async function handleWebhook(request: Request, key: string, db: Db, limits: WebhookLimits = DEFAULT_LIMITS): Promise<Response> {
@@ -41,7 +41,7 @@ export async function handleWebhook(request: Request, key: string, db: Db, limit
     // Which source is this? Looked up before the tenant is known, through the one allowed function.
     const found = await db.execute(sql`select * from resolve_source(${key})`);
     const row = found.rows[0] as
-      | { source_id: string; tenant_id: string; type: string; secret_hash: string | null; enabled: boolean; field_mapping: FieldMapping; trigger_rule: unknown; default_country: string; tenant_status: string }
+      | { source_id: string; tenant_id: string; type: string; secret_hash: string | null; enabled: boolean; field_mapping: FieldMapping; trigger_rule: unknown; tenant_status: string }
       | undefined;
     if (!row || !row.enabled || row.tenant_status !== "active" || !["webhook", "sheet"].includes(row.type)) {
       return json(404, { ok: false, error: "not found" });
@@ -77,7 +77,6 @@ export async function handleWebhook(request: Request, key: string, db: Db, limit
       tenantId: row.tenant_id,
       fieldMapping: row.field_mapping ?? {},
       triggerRule: row.trigger_rule,
-      defaultCountry: row.default_country,
     };
     const result = await ingestEvent(db, source, payload, rawBody);
     log("info", "webhook processed", { requestId, tenantId: row.tenant_id, sourceId: row.source_id, outcome: result.outcome });

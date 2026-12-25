@@ -77,14 +77,14 @@ export function SecurityPanel({ twoFactorEnabled, required }: { twoFactorEnabled
           <div className="space-y-4">
             <p className="text-sm">Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password), then type the 6-digit code it shows.</p>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={setup.qr} alt="QR code for your authenticator app" width={220} height={220} />
+            <img src={setup.qr} alt="QR code for your authenticator app" width={220} height={220} className="rounded-xl border border-slate-200 bg-white p-2" />
             <details className="text-xs text-gray-600">
               <summary className="cursor-pointer">Cannot scan? Show the setup key</summary>
               <code className="mt-1 block break-all">{new URL(setup.secretUri).searchParams.get("secret")}</code>
             </details>
             <div>
               <p className="text-sm font-medium">Backup codes: keep these somewhere safe. Each works once if you lose your phone.</p>
-              <pre className="mt-2 rounded-lg bg-gray-50 p-3 text-sm">{setup.codes.join("\n")}</pre>
+              <pre className="mt-2 rounded-xl bg-slate-50 p-3 font-mono text-sm">{setup.codes.join("\n")}</pre>
             </div>
             <form onSubmit={confirm} className="space-y-3">
               <label className="block text-sm font-medium">
@@ -140,7 +140,7 @@ export function SecurityPanel({ twoFactorEnabled, required }: { twoFactorEnabled
         </form>
       </Card>
 
-      <button type="button" onClick={signOut} className={ghostClass}>
+      <button type="button" onClick={signOut} className={`${ghostClass} w-full sm:w-auto`}>
         Sign out
       </button>
     </>

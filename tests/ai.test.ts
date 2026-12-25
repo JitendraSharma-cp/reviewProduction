@@ -1,18 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { cleanChips, cleanNote, DEFAULT_CHIPS, redactForAi, ruleBasedAnalysis } from "@/lib/ai/analysis";
+import { cleanNote, redactForAi, ruleBasedAnalysis } from "@/lib/ai/analysis";
 import { createGeminiAnalyzer, parseModelJson } from "@/lib/ai/gemini";
 
-const input = { customerName: "Asha", service: "Haircut", chips: ["Waiting time or delay"], note: "Waited an hour. Call me on +91 98765 43210 or asha@example.com" };
+const input = { customerName: "Asha", service: "Haircut", note: "Waited an hour. Call me on +91 98765 43210 or asha@example.com" };
 const good = JSON.stringify({ summary: "Long wait.", urgency: "medium", suggested_reply: "Sorry about the wait." });
 const reply = (text: string, status = 200) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status });
 
 describe("feedback cleaning", () => {
-  it("keeps only the known topics, once each", () => {
-    expect(cleanChips(["Price or billing", "Price or billing", "<script>", 5, "Something else"])).toEqual(["Price or billing", "Something else"]);
-    expect(cleanChips("Price or billing")).toEqual([]);
-    expect(cleanChips(undefined)).toEqual([]);
-    expect(DEFAULT_CHIPS).toContain("Something else");
-  });
   it("trims the note, drops control characters and caps its length", () => {
     expect(cleanNote("  hello\u0000 world  ")).toBe("hello world");
     expect(cleanNote("x".repeat(900))).toHaveLength(500);
@@ -60,7 +54,7 @@ describe("Gemini analyzer", () => {
   it("returns the model's answer and never sends the phone number or email", async () => {
     const fetchImpl = vi.fn(async () => reply(good));
     const a = await make(fetchImpl as unknown as typeof fetch).analyze(input);
-    expect(a).toMatchObject({ source: "gemini", model: "primary", urgency: "medium" });
+    expect(a).toMatchObject({ source: "ai", provider: "gemini", model: "primary", urgency: "medium" });
     const sent = String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body);
     expect(sent).not.toContain("98765");
     expect(sent).not.toContain("asha@example.com");
@@ -75,7 +69,7 @@ describe("Gemini analyzer", () => {
   it("tries the backup model when the first one fails", async () => {
     const fetchImpl = vi.fn(async (url: string) => (url.includes("primary") ? new Response("busy", { status: 503 }) : reply(good)));
     const a = await make(fetchImpl as unknown as typeof fetch).analyze(input);
-    expect(a).toMatchObject({ source: "gemini", model: "backup" });
+    expect(a).toMatchObject({ source: "ai", provider: "gemini", model: "backup" });
   });
   it("falls back to the rule-based answer on invalid output from every model", async () => {
     const a = await make((async () => reply("I refuse")) as unknown as typeof fetch).analyze(input);

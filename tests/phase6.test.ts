@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ruleBasedAnalysis, type Analyzer } from "@/lib/ai/analysis";
-import { escalationJob, submitPrivateFeedback } from "@/lib/escalation";
+import { escalationJob, submitPrivateFeedback, type EscalationDeps } from "@/lib/escalation";
+import { analyzerFromConfig, type AiConfig } from "@/lib/ai/config";
+import { saveAi } from "@/lib/business-settings";
 import { ESCALATION_JOB } from "@/lib/jobs/names";
 import { runTick, type JobHandler } from "@/lib/jobs/tick";
 import { googleReviewUrl, loadLink } from "@/lib/links";
@@ -35,7 +37,7 @@ const fakeAnalyzer = (): Analyzer & { calls: number } => {
     calls: 0,
     async analyze(input: Parameters<Analyzer["analyze"]>[0]) {
       a.calls++;
-      return { summary: "Waited too long.", urgency: "medium" as const, suggestedReply: "Sorry about the wait.", source: "gemini" as const, model: "fake-model", ...(input ? {} : {}) };
+      return { summary: "Waited too long.", urgency: "medium" as const, suggestedReply: "Sorry about the wait.", source: "ai" as const, model: "fake-model", ...(input ? {} : {}) };
     },
   };
   return a;
@@ -137,11 +139,10 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
   describe("private feedback", () => {
     it("saves the feedback, escalates the request and schedules one alert job", async () => {
       const s = await setup("p-ok");
-      const out = await submitPrivateFeedback(t.db, s.token, { chips: ["Waiting time or delay", "<b>bad</b>"], note: "  Waited an hour  " }, { visitor: visitor() });
+      const out = await submitPrivateFeedback(t.db, s.token, { note: "  Waited an hour  " }, { visitor: visitor() });
       expect(out).toEqual({ ok: true });
       expect(await status(s.requestId)).toBe("escalated");
-      const esc = await one("select chips, note, ai_source from escalations where request_id = $1", [s.requestId]);
-      expect(esc.chips).toEqual(["Waiting time or delay"]);
+      const esc = await one("select note, ai_source from escalations where request_id = $1", [s.requestId]);
       expect(esc.note).toBe("Waited an hour");
       expect(esc.ai_source).toBeNull();
       expect((await one("select count(*)::int as n from jobs where tenant_id = $1 and type = $2", [s.tenantId, ESCALATION_JOB])).n).toBe(1);
@@ -150,7 +151,7 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
 
     it("is idempotent: submitting twice, even at the same moment, makes one escalation and one job", async () => {
       const s = await setup("p-twice");
-      const results = await Promise.all([1, 2, 3].map(() => submitPrivateFeedback(t.db, s.token, { chips: ["Price or billing"], note: "" }, { visitor: visitor() })));
+      const results = await Promise.all([1, 2, 3].map(() => submitPrivateFeedback(t.db, s.token, { note: "Overcharged" }, { visitor: visitor() })));
       expect(results.every((r) => r.ok)).toBe(true);
       expect((await one("select count(*)::int as n from escalations where request_id = $1", [s.requestId])).n).toBe(1);
       expect((await one("select count(*)::int as n from jobs where tenant_id = $1 and type = $2", [s.tenantId, ESCALATION_JOB])).n).toBe(1);
@@ -158,17 +159,17 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
 
     it("needs a topic or a note, and rejects an unknown or not-yet-sent link", async () => {
       const s = await setup("p-bad");
-      expect(await submitPrivateFeedback(t.db, s.token, { chips: [], note: "  " }, { visitor: visitor() })).toMatchObject({ ok: false, status: 400 });
-      expect(await submitPrivateFeedback(t.db, s.token, { chips: ["nonsense"], note: "" }, { visitor: visitor() })).toMatchObject({ ok: false, status: 400 });
-      expect(await submitPrivateFeedback(t.db, newToken(), { chips: ["Price or billing"] }, { visitor: visitor() })).toMatchObject({ ok: false, status: 404 });
+      expect(await submitPrivateFeedback(t.db, s.token, { note: "  " }, { visitor: visitor() })).toMatchObject({ ok: false, status: 400 });
+      expect(await submitPrivateFeedback(t.db, s.token, { note: "" }, { visitor: visitor() })).toMatchObject({ ok: false, status: 400 });
+      expect(await submitPrivateFeedback(t.db, newToken(), { note: "Overcharged" }, { visitor: visitor() })).toMatchObject({ ok: false, status: 404 });
       const early = await setup("p-early", { request: "scheduled" });
-      expect(await submitPrivateFeedback(t.db, early.token, { chips: ["Price or billing"] }, { visitor: visitor() })).toMatchObject({ ok: false, status: 409 });
+      expect(await submitPrivateFeedback(t.db, early.token, { note: "Overcharged" }, { visitor: visitor() })).toMatchObject({ ok: false, status: 409 });
       expect((await one("select count(*)::int as n from escalations where tenant_id in ($1, $2)", [s.tenantId, early.tenantId])).n).toBe(0);
     });
 
     it("pretends to accept a bot's form (honeypot filled) and stores nothing", async () => {
       const s = await setup("p-bot");
-      expect(await submitPrivateFeedback(t.db, s.token, { chips: ["Price or billing"], website: "http://spam" }, { visitor: visitor() })).toEqual({ ok: true });
+      expect(await submitPrivateFeedback(t.db, s.token, { note: "Overcharged", website: "http://spam" }, { visitor: visitor() })).toEqual({ ok: true });
       expect((await one("select count(*)::int as n from escalations where request_id = $1", [s.requestId])).n).toBe(0);
       expect(await status(s.requestId)).toBe("sent");
     });
@@ -177,14 +178,14 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
       const s = await setup("p-limit");
       const v = visitor();
       let last: Awaited<ReturnType<typeof submitPrivateFeedback>> = { ok: true };
-      for (let i = 0; i < 11; i++) last = await submitPrivateFeedback(t.db, s.token, { chips: [] }, { visitor: v, visitorWindowSeconds: 86_400 });
+      for (let i = 0; i < 11; i++) last = await submitPrivateFeedback(t.db, s.token, { note: "" }, { visitor: v, visitorWindowSeconds: 86_400 });
       expect(last).toMatchObject({ ok: false, status: 429 });
     });
 
     it("cannot reach another business's request with a token that is not theirs", async () => {
       const a = await setup("p-iso-a");
       const b = await setup("p-iso-b");
-      await submitPrivateFeedback(t.db, a.token, { chips: ["Price or billing"] }, { visitor: visitor() });
+      await submitPrivateFeedback(t.db, a.token, { note: "Overcharged" }, { visitor: visitor() });
       expect(await status(b.requestId)).toBe("sent");
       expect(await loadLink(t.db, a.token).then((l) => l?.tenantId)).toBe(a.tenantId);
       expect(await loadLink(t.db, b.token).then((l) => l?.tenantId)).toBe(b.tenantId);
@@ -198,9 +199,9 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
       const empty = await POST(form("note="), ctx);
       expect(empty.status).toBe(303);
       expect(empty.headers.get("location")).toContain("error=");
-      const ok = await POST(form("chips=Price+or+billing&chips=Something+else&note=Overcharged&website="), ctx);
+      const ok = await POST(form("note=Overcharged&website="), ctx);
       expect(ok.headers.get("location")).toBe(`/p/${s.token}?done=1`);
-      expect((await one("select chips from escalations where request_id = $1", [s.requestId])).chips).toEqual(["Price or billing", "Something else"]);
+      expect((await one("select note from escalations where request_id = $1", [s.requestId])).note).toBe("Overcharged");
       const big = await POST(new Request(`http://localhost/api/p/${s.token}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: "x".repeat(20_000) }) }), ctx);
       expect(big.status).toBe(413);
     });
@@ -209,11 +210,14 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
   describe("the owner alert job", () => {
     const submit = async (label: string, opts: Parameters<typeof setup>[1] = {}) => {
       const s = await setup(label, opts);
-      await submitPrivateFeedback(t.db, s.token, { chips: ["Waiting time or delay"], note: "Waited an hour" }, { visitor: visitor() });
+      await submitPrivateFeedback(t.db, s.token, { note: "Waited an hour" }, { visitor: visitor() });
       const esc = await one("select id from escalations where request_id = $1", [s.requestId]);
       return { ...s, escalationId: esc.id as string };
     };
-    const tick = (tenantId: string, deps: { analyzer: Analyzer; client: WhatsAppClient }) => {
+    const tick = async (tenantId: string, deps: EscalationDeps) => {
+      // The job is scheduled with this machine's clock and claimed with the database's. If this machine's clock runs ahead,
+      // "now" is not yet due when the tick asks, so make this business's jobs due before ticking.
+      await t.owner.query("update jobs set run_at = least(run_at, now() - interval '1 second') where tenant_id = $1 and status = 'pending'", [tenantId]);
       const handler: JobHandler = (db, job) => (job.tenantId === tenantId ? escalationJob(db, job, deps) : Promise.resolve({ kind: "retry" as const, error: "not this test", delaySeconds: 3600 }));
       return runTick(t.db, { handlers: { [ESCALATION_JOB]: handler }, batch: 20 });
     };
@@ -232,6 +236,81 @@ describe.skipIf(!dbReady)("phase 6: links, private feedback and the owner alert"
       expect(calls[0].bodyParams).toContain("Waited too long.");
       expect(analyzer.calls).toBe(1);
       expect((await one("select status, provider_message_id from message_sends where request_id = $1 and send_key like 'alert:%'", [s.requestId])).provider_message_id).toBe("wamid.ALERT");
+    });
+
+    describe("each business's own AI settings", () => {
+      const capture = () => {
+        const seen: AiConfig[] = [];
+        const makeAnalyzer = (config: AiConfig): Analyzer => {
+          seen.push(config);
+          return fakeAnalyzer();
+        };
+        return { seen, makeAnalyzer };
+      };
+      const OWN_KEY = "AIzaSyOwnKeyForThisBusiness000000000";
+
+      it("uses the business's own AI service and key, and logs the read", async () => {
+        const s = await submit("ai-own");
+        expect(await saveAi(t.db, s.tenantId, { enabled: true, provider: "anthropic", key: OWN_KEY, model: "my-model" }, "user:test")).toEqual({ ok: true });
+        const stored = await one("select ai_key_enc from tenant_settings where tenant_id = $1", [s.tenantId]);
+        expect(stored.ai_key_enc).toMatch(/^v1\./);
+        expect(stored.ai_key_enc).not.toContain(OWN_KEY);
+        const { seen, makeAnalyzer } = capture();
+        await tick(s.tenantId, { makeAnalyzer, client: fakeClient().client });
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({ enabled: true, provider: "anthropic", apiKey: OWN_KEY, model: "my-model", via: "own" });
+        expect((await one("select count(*)::int as n from secret_access_log where tenant_id = $1 and field = 'ai_api_key'", [s.tenantId])).n).toBe(1);
+        // The audit line says a key changed, never what it was.
+        const audit = await one("select after from audit_log where tenant_id = $1 and action = 'ai.updated'", [s.tenantId]);
+        expect(JSON.stringify(audit.after)).not.toContain(OWN_KEY);
+        expect(audit.after).toMatchObject({ keyChanged: true });
+      });
+
+      it("falls back to the platform's key when the business has none of its own", async () => {
+        const s = await submit("ai-platform");
+        const { seen, makeAnalyzer } = capture();
+        await tick(s.tenantId, { makeAnalyzer, client: fakeClient().client });
+        expect(seen[0].enabled).toBe(true);
+        expect(seen[0].apiKey).not.toBe(OWN_KEY);
+        expect(["platform", "none"]).toContain(seen[0].via);
+      });
+
+      it("uses the plain summary when AI is switched off for the business, and still alerts the owner", async () => {
+        const s = await submit("ai-off");
+        await saveAi(t.db, s.tenantId, { enabled: false }, "user:test");
+        const { client, calls } = fakeClient();
+        await tick(s.tenantId, { makeAnalyzer: analyzerFromConfig, client });
+        expect(await row(s.escalationId)).toMatchObject({ ai_source: "rule-based", owner_alert_status: "sent" });
+        expect(calls).toHaveLength(1);
+      });
+
+      it("removes the key on request and rejects a malformed one", async () => {
+        const s = await submit("ai-remove");
+        await saveAi(t.db, s.tenantId, { enabled: true, key: OWN_KEY }, "user:test");
+        expect(await saveAi(t.db, s.tenantId, { enabled: true, key: "short key with spaces" }, "user:test")).toMatchObject({ ok: false });
+        expect(await saveAi(t.db, s.tenantId, { enabled: true, removeKey: true }, "user:test")).toEqual({ ok: true });
+        expect((await one("select ai_key_enc from tenant_settings where tenant_id = $1", [s.tenantId])).ai_key_enc).toBeNull();
+      });
+
+      it("one business's key never decrypts for another", async () => {
+        const a = await submit("ai-iso-a");
+        const b = await submit("ai-iso-b");
+        await saveAi(t.db, a.tenantId, { enabled: true, key: OWN_KEY }, "user:test");
+        const enc = (await one("select ai_key_enc from tenant_settings where tenant_id = $1", [a.tenantId])).ai_key_enc as string;
+        await t.owner.query("update tenant_settings set ai_key_enc = $1, ai_provider = 'gemini' where tenant_id = $2", [enc, b.tenantId]);
+        const { seen, makeAnalyzer } = capture();
+        await tick(b.tenantId, { makeAnalyzer, client: fakeClient().client });
+        expect(seen[0].apiKey).not.toBe(OWN_KEY);
+        expect(seen[0].via).not.toBe("own");
+      });
+    });
+
+    it("tells the owner who it was by the end of the number when the sender gave no name", async () => {
+      const s = await submit("a-noname");
+      await t.owner.query("update customers set name = 'there' where id = $1", [s.customerId]);
+      const { client, calls } = fakeClient();
+      await tick(s.tenantId, { analyzer: fakeAnalyzer(), client });
+      expect(calls[0].bodyParams[0]).toBe(`Customer ending ${s.phone.slice(-4)}`);
     });
 
     it("never sends the alert twice, however often the job runs", async () => {

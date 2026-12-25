@@ -127,7 +127,7 @@ async function prepare(tx: TenantTx, job: ClaimedJob, requestId: string): Promis
     send: {
       sender: resolved.sender,
       to: customer.phone,
-      bodyParams: [customer.name, request.serviceLabel || tenant.name],
+      bodyParams: [customer.name, request.serviceLabel || settings.defaultServiceLabel || tenant.name],
       buttonParam: request.linkToken,
       sendId: row.id,
     },

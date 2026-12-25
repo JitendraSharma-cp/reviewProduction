@@ -384,12 +384,12 @@ describe.skipIf(!dbReady)("sending a request", () => {
       const b = await seedRequest(t, tenantId, { status: "held", job: false });
       await t.owner.query("update tenant_settings set sending_enabled = true where tenant_id = $1", [tenantId]);
 
-      expect(await releaseHeldRequests(t.db, tenantId, 30, "test")).toBe(2);
-      expect(await releaseHeldRequests(t.db, tenantId, 30, "test")).toBe(0);
+      expect(await releaseHeldRequests(t.db, tenantId, 30 * 60, "test")).toBe(2);
+      expect(await releaseHeldRequests(t.db, tenantId, 30 * 60, "test")).toBe(0);
       for (const r of [a, b]) {
         expect(await request(r.requestId)).toBe("scheduled");
         const job = await one("select extract(epoch from (run_at - now()))::int as s from jobs where payload->>'requestId' = $1", [r.requestId]);
-        expect(job.s).toBeGreaterThan(1700);
+        expect(job.s).toBeGreaterThan(1700); // 30 minutes = 1800 seconds
       }
       expect(await audits(tenantId)).toContain("requests.released");
     });

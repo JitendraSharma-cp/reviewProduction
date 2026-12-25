@@ -18,9 +18,9 @@ describe("security headers", () => {
     const csp = prod["Content-Security-Policy"];
     for (const part of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "default-src 'self'"]) expect(csp).toContain(part);
   });
-  it("allows only Cloudflare Turnstile as a third party, and no eval in production", () => {
+  it("allows no third party at all, and no eval in production", () => {
     const csp = contentSecurityPolicy({ dev: false });
-    expect(csp.match(/https:\/\/[\w.-]+/g)?.every((url) => url === "https://challenges.cloudflare.com")).toBe(true);
+    expect(csp.match(/https:\/\/[\w.-]+/g)).toBeNull();
     expect(csp).not.toContain("unsafe-eval");
     expect(contentSecurityPolicy({ dev: true })).toContain("unsafe-eval");
   });

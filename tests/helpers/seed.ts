@@ -22,7 +22,7 @@ export async function seedTenant(t: TestDb, label: string, opts: SeedOptions = {
   const { sending = true, delay = 0, mode = "own", template = "review_buttons", alertTemplate = "owner_alert_tpl", status = "active" } = opts;
   const tenantId = (await t.owner.query("insert into tenants (name, status) values ($1, $2) returning id", [`p5-test ${label} ${stamp}-${++counter}`, status])).rows[0].id as string;
   t.tenantIds.push(tenantId);
-  await t.owner.query("insert into tenant_settings (tenant_id, sending_enabled, send_delay_minutes) values ($1, $2, $3)", [tenantId, sending, delay]);
+  await t.owner.query("insert into tenant_settings (tenant_id, sending_enabled, send_delay_seconds) values ($1, $2, $3::int * 60)", [tenantId, sending, delay]);
   if (mode !== "none") {
     const own = mode === "own";
     const enc = own ? encryptSecret(opts.ownToken ?? "tenant-own-token", tenantId, "whatsapp_access_token", opts.masterKey ?? (process.env.MASTER_KEY ? Buffer.from(process.env.MASTER_KEY, "base64") : randomBytes(32))) : null;

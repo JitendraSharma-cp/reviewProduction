@@ -13,7 +13,8 @@ pg-boss from day one. That is replaced by the staged approach below.
 After a service is completed and paid, the customer gets one WhatsApp message with two equal buttons:
 
 - **Write a Google review**: opens Google's review form. Same page for everyone (no review gating).
-- **Tell us privately**: a short form. AI summarises it, the business owner gets a WhatsApp alert, and it is logged.
+- **Tell us privately**: a short form. AI summarises it, the business owner gets a WhatsApp alert, and it is logged. The
+  customer gets an apology, and once the owner marks it resolved, one request for a review (see `14`).
 
 The business owner sees everything in **their own dashboard**. CreatPix staff manage all businesses in a **super admin dashboard**.
 
@@ -22,7 +23,7 @@ The business owner sees everything in **their own dashboard**. CreatPix staff ma
 Build **free first** (a pilot on free tiers, fake data only), written so nothing is tied to a host. When the first real
 client's data is about to be stored, **upgrade** the hosting, database and job engine (about $35-60 a month). Grow in
 stages after that. AWS stays open as a later option. Every client data source (webhook, Sheet, Excel/CSV, quick-add,
-QR form, polling) becomes the same internal event, so the rest of the system does not care where data came from.
+polling) becomes the same internal event, so the rest of the system does not care where data came from.
 
 ## Documents
 
@@ -41,6 +42,7 @@ QR form, polling) becomes the same internal event, so the rest of the system doe
 | [11-research-2026-12-22.md](11-research-2026-12-22.md) | Notes and sources from the four architecture research passes |
 | [12-operations.md](12-operations.md) | Environment variables, Meta and cron setup, monitoring, backups and the restore drill, launch checklist |
 | [13-data-agreement.md](13-data-agreement.md) | Draft points for the client data agreement (lawyer to review) |
+| [14-customer-flow.md](14-customer-flow.md) | The customer flow from every data source to "resolved", and the four WhatsApp templates |
 
 ## How to read the evidence
 

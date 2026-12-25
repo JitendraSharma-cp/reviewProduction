@@ -3,7 +3,7 @@ import { createPool } from "../lib/db/client";
 import { ensureDefaultSources } from "../lib/intake/sources";
 import { loadEnv } from "../lib/env";
 
-// Gives a tenant the sources every business gets (quick add, spreadsheet import, QR / link form).
+// Gives a tenant the sources every business gets (webhook, quick add, file import, and a Google Sheet source that starts switched off).
 // Safe to run again: it only creates what is missing.
 //
 //   npm run tenants:ensure-sources                 every tenant

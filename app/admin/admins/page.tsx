@@ -1,5 +1,6 @@
 import { ActionForm } from "@/components/ActionForm";
-import { Badge, Card, Cell, inputClass, Notice, PageTitle, Table } from "@/components/ui";
+import { Field, IconInput } from "@/components/forms";
+import { Badge, Card, Cell, Notice, PageTitle, Table } from "@/components/ui";
 import { listPeople } from "@/lib/admin/tenants";
 import { requireAdmin } from "@/lib/auth/session";
 import { deleteUserAction, inviteSuperAdminAction } from "../actions";
@@ -11,8 +12,7 @@ export default async function AdminsPage() {
 
   return (
     <>
-      <PageTitle>Super admins</PageTitle>
-      <p className="-mt-2 mb-4 text-sm text-gray-600">People who can manage every business. A business&apos;s own owners and staff are on that business&apos;s People tab.</p>
+      <PageTitle description={<>People who can manage every business. A business&apos;s own owners and staff are on that business&apos;s People tab.</>}>Super admins</PageTitle>
 
       <Card>
         <Table head={["Name", "Email", "Status", ""]} empty="No super admins.">
@@ -37,11 +37,10 @@ export default async function AdminsPage() {
         </Table>
         <div className="mt-4 border-t border-gray-100 pt-4">
           <Notice tone="blue">An invite link works once and expires in 3 days. Send it to the person yourself. They set their own password and must turn on two-step verification.</Notice>
-          <ActionForm action={inviteSuperAdminAction} submit="Make a super admin invite link">
-            <label className="block text-sm font-medium">
-              Email
-              <input name="email" type="email" required autoComplete="off" className={inputClass} />
-            </label>
+          <ActionForm action={inviteSuperAdminAction} submit="Make a super admin invite link" className="mt-4 max-w-md space-y-4">
+            <Field label="Email">
+              <IconInput icon="shield" name="email" type="email" required autoComplete="off" placeholder="name@company.com" />
+            </Field>
           </ActionForm>
         </div>
       </Card>

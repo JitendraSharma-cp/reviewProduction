@@ -21,12 +21,19 @@ export async function createTenant(db: Db, pool: Queryable, name: string, actor:
   const clean = name.trim().replace(/\s+/g, " ");
   if (clean.length < 2 || clean.length > 80) throw new Error("Give the business a name of 2 to 80 characters.");
   const [tenant] = await db.insert(tenants).values({ name: clean }).returning({ id: tenants.id });
-  await withTenant(db, tenant.id, async (tx) => {
-    await tx.insert(tenantSettings).values({ tenantId: tenant.id });
-    await audit(tx, tenant.id, actor, "tenant.created", "tenant", tenant.id, { name: clean });
-  });
-  const sources = await ensureDefaultSources(pool, tenant.id);
-  return { tenantId: tenant.id, webhookKey: sources.webhookKey, webhookSecret: sources.webhookSecret };
+  // These steps are not one transaction (the sources go through the plain pool), so a failure part way through removes
+  // the business again rather than leaving half of one behind.
+  try {
+    await withTenant(db, tenant.id, async (tx) => {
+      await tx.insert(tenantSettings).values({ tenantId: tenant.id });
+      await audit(tx, tenant.id, actor, "tenant.created", "tenant", tenant.id, { name: clean });
+    });
+    const sources = await ensureDefaultSources(pool, tenant.id);
+    return { tenantId: tenant.id, webhookKey: sources.webhookKey, webhookSecret: sources.webhookSecret };
+  } catch (error) {
+    await db.execute(sql`select admin_delete_tenant(${tenant.id}::uuid)`).catch(() => log("error", "half-created business left behind", { tenantId: tenant.id }));
+    throw error;
+  }
 }
 
 export async function setTenantStatus(db: Db, tenantId: string, status: "active" | "paused", actor: string): Promise<void> {
@@ -102,6 +109,8 @@ const whatsappInput = z.object({
   mode: z.enum(["own", "disabled"]),
   clientTemplate: z.string().trim().max(512).regex(/^[a-z0-9_]*$/, "Template names use lowercase letters, digits and underscores.").default(""),
   alertTemplate: z.string().trim().max(512).regex(/^[a-z0-9_]*$/, "Template names use lowercase letters, digits and underscores.").default(""),
+  replyTemplate: z.string().trim().max(512).regex(/^[a-z0-9_]*$/, "Template names use lowercase letters, digits and underscores.").default(""),
+  resolvedTemplate: z.string().trim().max(512).regex(/^[a-z0-9_]*$/, "Template names use lowercase letters, digits and underscores.").default(""),
   phoneNumberId: z.string().trim().regex(/^\d*$/, "The phone number ID is digits only.").max(30).default(""),
   token: z.string().trim().max(1000).default(""),
 });
@@ -120,11 +129,11 @@ export async function saveWhatsapp(db: Db, tenantId: string, raw: unknown, actor
   }
   // A blank token field keeps the saved one. It is never read back to the screen.
   const tokenEnc = v.token ? encryptSecret(v.token, tenantId, "whatsapp_access_token") : v.mode === "own" ? existing?.enc ?? null : null;
-  const values = { senderMode: v.mode, clientTemplate: v.clientTemplate || null, alertTemplate: v.alertTemplate || null, phoneNumberId: v.mode === "own" ? v.phoneNumberId : null, accessTokenEnc: tokenEnc, keyVersion: CURRENT_KEY_VERSION, updatedAt: new Date() };
+  const values = { senderMode: v.mode, clientTemplate: v.clientTemplate || null, alertTemplate: v.alertTemplate || null, replyTemplate: v.replyTemplate || null, resolvedTemplate: v.resolvedTemplate || null, phoneNumberId: v.mode === "own" ? v.phoneNumberId : null, accessTokenEnc: tokenEnc, keyVersion: CURRENT_KEY_VERSION, updatedAt: new Date() };
 
   await withTenant(db, tenantId, async (tx) => {
     await tx.insert(tenantWhatsapp).values({ tenantId, ...values }).onConflictDoUpdate({ target: tenantWhatsapp.tenantId, set: values });
-    await audit(tx, tenantId, actor, "whatsapp.updated", "tenant_whatsapp", tenantId, { mode: v.mode, clientTemplate: v.clientTemplate || null, alertTemplate: v.alertTemplate || null, tokenChanged: Boolean(v.token) });
+    await audit(tx, tenantId, actor, "whatsapp.updated", "tenant_whatsapp", tenantId, { mode: v.mode, clientTemplate: v.clientTemplate || null, alertTemplate: v.alertTemplate || null, replyTemplate: v.replyTemplate || null, resolvedTemplate: v.resolvedTemplate || null, tokenChanged: Boolean(v.token) });
   });
   return { ok: true };
 }
@@ -146,7 +155,6 @@ export async function rotateSourceSecret(db: Db, tenantId: string, sourceId: str
 
 const sourceInput = z.object({
   enabled: z.boolean(),
-  defaultCountry: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use a two-letter country code such as IN."),
   fieldMapping: z.record(z.string().max(40), z.string().max(200)).default({}),
   triggerRule: z.object({ acceptAll: z.boolean().optional(), anyOf: z.array(z.string().max(80)).max(30).optional(), path: z.string().max(200).optional() }).strict().default({}),
 });
@@ -159,8 +167,8 @@ export async function saveSource(db: Db, tenantId: string, sourceId: string, raw
   for (const key of Object.keys(v.fieldMapping)) if (!allowedFields.has(key)) return { ok: false, error: `Unknown field "${key}" in the mapping.` };
 
   const changed = await withTenant(db, tenantId, async (tx) => {
-    const rows = await tx.update(tenantSources).set({ enabled: v.enabled, defaultCountry: v.defaultCountry, fieldMapping: v.fieldMapping, triggerRule: v.triggerRule }).where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.id, sourceId))).returning({ id: tenantSources.id });
-    if (rows.length) await audit(tx, tenantId, actor, "source.updated", "tenant_source", sourceId, { enabled: v.enabled, defaultCountry: v.defaultCountry, mapping: v.fieldMapping, trigger: v.triggerRule });
+    const rows = await tx.update(tenantSources).set({ enabled: v.enabled, fieldMapping: v.fieldMapping, triggerRule: v.triggerRule }).where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.id, sourceId))).returning({ id: tenantSources.id });
+    if (rows.length) await audit(tx, tenantId, actor, "source.updated", "tenant_source", sourceId, { enabled: v.enabled, mapping: v.fieldMapping, trigger: v.triggerRule });
     return rows.length;
   });
   return changed ? { ok: true } : { ok: false, error: "No such source." };

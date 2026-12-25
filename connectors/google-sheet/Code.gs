@@ -1,9 +1,9 @@
 /**
  * Feedback platform: Google Sheet connector.
  *
- * When a row's Status becomes Paid / Done / Delivered / Completed, this posts the row to your webhook URL with the
+ * When a row's Status becomes Paid / Done / Delivered / Completed / Received, this posts the row to your webhook URL with the
  * secret in a header. One-way: the platform never writes to your sheet, and this script only writes its own two
- * columns (Request ID and Feedback Status).
+ * columns (Request ID and Feedback Status). If the sheet has no Status column, "Set up" adds one with a dropdown.
  *
  * Setup is in README.md. The URL and secret live in Script Properties, never in the sheet or the code.
  */
@@ -19,7 +19,9 @@ var CONFIG = {
     result: ['feedback status', 'review status'],
   },
   // Status values that mean "ask for feedback now", compared ignoring case.
-  triggerValues: ['paid', 'done', 'delivered', 'completed'],
+  triggerValues: ['paid', 'done', 'delivered', 'completed', 'received', 'payment received'],
+  // The dropdown of a Status column that "Set up" adds. Only the trigger values above send anything.
+  statusChoices: ['Pending', 'Paid', 'Done', 'Completed', 'Cancelled'],
   headerRow: 1,
   timeoutSeconds: 20,
 };
@@ -42,7 +44,18 @@ function setup() {
   }
   var exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'handleEdit'; });
   if (!exists) ScriptApp.newTrigger('handleEdit').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
-  SpreadsheetApp.getUi().alert('Ready. Setting a row\'s Status to Paid, Done, Delivered or Completed now sends it.');
+  addStatusColumn(SpreadsheetApp.getActiveSheet());
+  SpreadsheetApp.getUi().alert('Ready. Setting a row\'s Status to Paid, Done, Delivered, Completed or Received now sends it.');
+}
+
+/** A sheet with no Status column gets one, with a dropdown so it is typed the same way every time. An existing one is left alone. */
+function addStatusColumn(sheet) {
+  if (!sheet.getLastColumn() || findColumns(sheet).status) return;
+  var column = sheet.getLastColumn() + 1;
+  sheet.getRange(CONFIG.headerRow, column).setValue('Status');
+  if (!SpreadsheetApp.newDataValidation || !sheet.getMaxRows) return;
+  var rule = SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.statusChoices, true).setAllowInvalid(true).build();
+  sheet.getRange(CONFIG.headerRow + 1, column, sheet.getMaxRows() - CONFIG.headerRow, 1).setDataValidation(rule);
 }
 
 /** The installable edit trigger. Reacts only to the Status column. */

@@ -10,7 +10,7 @@ This is a judgement, not a measurement. Re-estimate after phase 2. Phases overla
 | 1 | **Foundations** | Project setup, Drizzle, migrations, environment handling, CI (lint, typecheck, tests) | 2-3 |
 | 2 | **Data and isolation** | All tables, two database roles, forced RLS, `withTenant()`, **the isolation test suite in CI** | 4-5 |
 | 3 | **Intake** | `/api/w/<key>` with secret check, raw-event storage, dedupe, field mapping, trigger rule, held state, replay. A fake PMS sender. The PMS as tenant #1. | 4-5 |
-| 4 | **Other inputs** | Sheet script and guide, CSV/Excel import, quick-add, QR/link form with abuse controls | 5-6 |
+| 4 | **Other inputs** | Sheet script and guide, CSV/Excel import, quick-add (the QR form was dropped later) | 5-6 |
 | 5 | **Jobs and sending** | `JobQueue` interface, jobs table, tick endpoint with leases, three triggers, health banner. `message_sends`, WhatsApp send, status webhook, STOP and suppression list, template category tracking | 5-6 |
 | 6 | **Customer pages and escalation** | Signed `/r` and `/p`, Gemini summary, owner alert | 4 |
 | 7 | **Login and dashboards** | Better Auth, roles, invites, 2FA for super admins, the super admin dashboard, the client owner dashboard | 8-10 |
@@ -38,7 +38,7 @@ Total about 36-44 working days.
 
 ## What changes the estimate
 
-- **Shorter:** drop the client owner dashboard from v1 (super admin enters data for clients), or skip the QR form.
+- **Shorter:** drop the client owner dashboard from v1 (super admin enters data for clients).
 - **Longer:** the PMS has no webhook and needs a polling adapter, a second client's integration is added to v1, or Meta verification blocks per-client numbers.
 
 ## After version 1

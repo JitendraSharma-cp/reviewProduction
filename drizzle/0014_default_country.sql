@@ -1,0 +1,1 @@
+ALTER TABLE "tenant_settings" ADD COLUMN "default_country" text DEFAULT 'IN' NOT NULL;

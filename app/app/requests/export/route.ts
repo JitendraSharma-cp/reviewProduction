@@ -11,8 +11,8 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const data = await listRequests(user.db, user.tenantId, { page: 1, status: url.searchParams.get("status") ?? undefined, q: url.searchParams.get("q") ?? undefined }, { limit: 5000 });
   const body = toCsv(
-    ["Added", "Customer", "WhatsApp", "Service", "Status", "Message", "Link opened"],
-    data.rows.map((r) => [r.createdAt, r.name, r.phone, r.service, r.status, r.sendStatus, r.opens])
+    ["Added", "Customer", "WhatsApp", "Service", "Status", "Message", "Google opened", "Private form opened"],
+    data.rows.map((r) => [r.createdAt, r.name, r.phone, r.service, r.status, r.sendStatus, r.googleAt, r.privateAt])
   );
   return new Response(body, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="customers.csv"', "cache-control": "no-store" } });
 }

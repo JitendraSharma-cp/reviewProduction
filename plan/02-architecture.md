@@ -19,13 +19,13 @@
 | Login | Better Auth (self-hosted, our own tables): roles, invites, TOTP 2FA |
 | Secrets | AES-256-GCM, a data key per tenant, a master key in the host's secret store, a `key_version` column, an access-audit table |
 | WhatsApp | Meta Cloud API, per-tenant config in the database |
-| AI | Gemini, **private feedback only**, behind a small interface |
+| AI | Any of nine services (Gemini, Claude, ChatGPT, Grok, Groq, Perplexity, Mistral, DeepSeek, OpenRouter), **private feedback only**, behind a small interface |
 | Errors and logs | Sentry, JSON logs carrying `tenant_id`, `request_id`, `job_id` |
 
 ## Request flow
 
 ```
-Client system / Sheet script / CSV upload / quick-add / QR form
+Client system / Sheet script / CSV upload / quick-add
         |
         v
   Intake (verify secret or session) -> save raw event in inbox_events (unique per tenant+source+event id) -> 200
@@ -44,7 +44,7 @@ Client system / Sheet script / CSV upload / quick-add / QR form
         |
   Customer taps:
     "Write a Google review" -> /r/<token> -> log link_event -> Google review page
-    "Tell us privately"     -> /p/<token> -> form -> Gemini summary -> owner WhatsApp alert -> escalation row
+    "Tell us privately"     -> /p/<token> -> form -> AI summary -> owner WhatsApp alert -> escalation row
 ```
 
 ## The job engine
@@ -102,7 +102,7 @@ stay in India** (UNVERIFIED by a lawyer). If a client contract requires India st
 - Vercel Hobby: non-commercial terms; cron runs once a day only.
 - Render free: web services sleep after 15 minutes of no traffic; **no free background workers**; free Postgres expires after 30 days.
 - Neon free: short restore history. Not for real personal data.
-- Free Gemini tier: check whether content may be used to improve Google products before sending real feedback text.
+- Free AI tiers: check whether the provider may use submitted text to improve its products before sending real feedback text.
 
 ## Environments
 
@@ -120,7 +120,7 @@ feedback-platform/
     intake/             verification, field mapping, dedupe
     jobs/               JobQueue interface + tick implementation (+ pg-boss adapter later)
     whatsapp/           send, status webhook, templates
-    ai/                 Gemini behind an interface
+    ai/                 AI services behind an interface (providers.ts, analyzer.ts, platform.ts, config.ts)
     auth/               Better Auth setup, role guards
     crypto/             envelope encryption
   tests/                isolation tests, intake tests, job tests
@@ -181,11 +181,11 @@ business and a customer). The token is shape-checked before it touches the datab
   never stops the redirect. It never asks or gates anything: every customer can reach Google. A missing Place ID gives a plain
   503 page; an unknown, malformed or paused-business token gives 404. Google does not say whether a review was then written, so
   "opened" is the most we claim.
-- `/p/<token>` (the private feedback button): a server-rendered form that works without JavaScript. Topics are checkboxes from a
-  fixed list (`DEFAULT_CHIPS`), plus an optional note of at most 500 characters, plus a hidden honeypot. It posts to
+- `/p/<token>` (the private feedback button): a server-rendered form that works without JavaScript. It is one required
+  text box (at most 500 characters, no topics) plus a hidden honeypot. It posts to
   `/api/p/<token>`, which accepts form or JSON bodies up to 8 KB.
 - `submitPrivateFeedback` (`lib/escalation.ts`): per-visitor limit (10 per 10 minutes) and per-link limit (8 a day); the request
-  must be `sent`, `link_opened` or `escalated`; at least one valid topic or a note is needed. The request row is locked, so
+  must be `sent`, `link_opened` or `escalated`; a note is needed. The request row is locked, so
   several submissions at once make one `escalations` row, one status change and one job. A filled honeypot gets a normal-looking
   success and stores nothing. The customer sees "thank you" at once; nothing slow runs in this request.
 - `escalation_alert` job: first the summary, then the alert.
@@ -200,4 +200,4 @@ business and a customer). The token is shape-checked before it touches the datab
     `escalations.owner_alert_status` shows `sent`, `failed`, `unknown` or `not_configured`. The feedback is saved in every case.
 - Because owner alerts are business-initiated messages, they need an approved template, like the review message. Template
   setup for Meta: two URL buttons `https://<host>/r/{{1}}` and `https://<host>/p/{{1}}` for the customer template; no buttons for the owner alert.
-- Not built yet: the dashboard views of escalations, the resend control for `unknown` sends, a Turnstile check on `/p`.
+- Not built yet: the dashboard views of escalations, the resend control for `unknown` sends.

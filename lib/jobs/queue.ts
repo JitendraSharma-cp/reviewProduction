@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { jobs } from "@/lib/db/schema";
 import type { TenantTx } from "@/lib/db/tenant";
 
@@ -20,6 +20,8 @@ export interface JobSpec {
  */
 export interface JobQueue {
   schedule(tx: TenantTx, job: JobSpec): Promise<void>;
+  /** Like schedule, but an earlier job with the same key that is not running right now waits again, at the new time. */
+  reschedule(tx: TenantTx, job: JobSpec): Promise<void>;
   /** Cancels a job that has not started. Returns whether one was cancelled. */
   cancel(tx: TenantTx, tenantId: string, key: string): Promise<boolean>;
 }
@@ -30,6 +32,17 @@ export const postgresQueue: JobQueue = {
       .insert(jobs)
       .values({ tenantId: job.tenantId, key: job.key, type: job.type, runAt: job.runAt, payload: job.payload ?? {} })
       .onConflictDoNothing({ target: [jobs.tenantId, jobs.key] });
+  },
+
+  async reschedule(tx, job) {
+    await tx
+      .insert(jobs)
+      .values({ tenantId: job.tenantId, key: job.key, type: job.type, runAt: job.runAt, payload: job.payload ?? {} })
+      .onConflictDoUpdate({
+        target: [jobs.tenantId, jobs.key],
+        set: { status: "pending", runAt: job.runAt, attempts: 0, lockedUntil: null, lastError: null },
+        setWhere: ne(jobs.status, "running"),
+      });
   },
 
   async cancel(tx, tenantId, key) {

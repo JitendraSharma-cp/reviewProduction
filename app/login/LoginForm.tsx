@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth/client";
-import { buttonClass, inputClass } from "@/components/ui";
+import { buttonClass, inputClass, Notice } from "@/components/ui";
 
 type Step = "password" | "code" | "backup";
 
@@ -38,34 +38,30 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={submit} className="mt-6 space-y-4">
-      {error ? (
-        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-900">
-          {error}
-        </p>
-      ) : null}
+    <form onSubmit={submit} className="space-y-4">
+      {error ? <Notice tone="red">{error}</Notice> : null}
       {step === "password" ? (
         <>
-          <label className="block text-sm font-medium">
+          <label className="block text-sm font-medium text-slate-800">
             Email
             <input name="email" type="email" required autoComplete="username" className={inputClass} />
           </label>
-          <label className="block text-sm font-medium">
+          <label className="block text-sm font-medium text-slate-800">
             Password
             <input name="password" type="password" required autoComplete="current-password" className={inputClass} />
           </label>
         </>
       ) : (
-        <label className="block text-sm font-medium">
+        <label className="block text-sm font-medium text-slate-800">
           {step === "code" ? "Code from your authenticator app" : "One of your backup codes"}
-          <input name="code" required autoComplete="one-time-code" inputMode={step === "code" ? "numeric" : "text"} autoFocus className={inputClass} />
+          <input name="code" required autoComplete="one-time-code" inputMode={step === "code" ? "numeric" : "text"} autoFocus className={`${inputClass} text-center text-lg tracking-widest`} />
         </label>
       )}
       <button type="submit" disabled={busy} className={`${buttonClass} w-full`}>
         {busy ? "Please wait..." : step === "password" ? "Continue" : "Sign in"}
       </button>
       {step !== "password" ? (
-        <button type="button" onClick={() => { setError(""); setStep(step === "code" ? "backup" : "code"); }} className="w-full text-center text-sm text-gray-600 underline">
+        <button type="button" onClick={() => { setError(""); setStep(step === "code" ? "backup" : "code"); }} className="w-full text-center text-sm font-medium text-brand-700 hover:text-brand-800 hover:underline">
           {step === "code" ? "Use a backup code instead" : "Use the authenticator app instead"}
         </button>
       ) : null}

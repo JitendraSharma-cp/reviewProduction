@@ -1,6 +1,6 @@
 import { createPool } from "./client";
 import { createAppDb, type Db } from "./tenant";
-import { loadEnv } from "../env";
+import { loadOnly } from "../env";
 
 import type { Pool } from "pg";
 
@@ -17,7 +17,8 @@ export function getAppDb(): Db {
 /** The pool behind getAppDb(), also used by the login library. */
 export function getAppPool(): Pool {
   if (!pool) {
-    const { APP_DATABASE_URL } = loadEnv();
+    // Only this one: the running app must not need the owner's connection string.
+    const { APP_DATABASE_URL } = loadOnly(["APP_DATABASE_URL"]);
     if (!APP_DATABASE_URL) throw new Error("APP_DATABASE_URL is not set. Run `npm run db:setup-app-role`.");
     pool = createPool(APP_DATABASE_URL, { max: 5 });
   }
@@ -35,7 +36,7 @@ export function getAdminDb(): Db {
 
 export function getAdminPool(): Pool {
   if (!adminPool) {
-    const { ADMIN_DATABASE_URL } = loadEnv();
+    const { ADMIN_DATABASE_URL } = loadOnly(["ADMIN_DATABASE_URL"]);
     if (!ADMIN_DATABASE_URL) throw new Error("ADMIN_DATABASE_URL is not set. Run `npm run db:setup-admin-role`.");
     adminPool = createPool(ADMIN_DATABASE_URL, { max: 3 });
   }

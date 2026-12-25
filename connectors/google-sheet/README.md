@@ -1,12 +1,12 @@
 # Google Sheet connector
 
-Sends a row to the feedback platform when its **Status** turns to Paid, Done, Delivered or Completed.
+Sends a row to the feedback platform when its **Status** turns to Paid, Done, Delivered, Completed or Received.
 One-way: the platform never edits your sheet. The script writes only two columns of its own.
 
 ## Set up (about 5 minutes)
 
 1. **Columns.** Row 1 needs these headers (names are matched ignoring case; alternatives in `CONFIG.columns`):
-   - `Client Name`, `WhatsApp Number`, `Status`
+   - `Client Name`, `WhatsApp Number`, `Status` (if there is no Status column, step 4 adds one with a dropdown)
    - `Service` (optional), `Request ID` and `Feedback Status` (the script fills both)
 2. In the sheet: **Extensions > Apps Script**. Paste `Code.gs`, save.
 3. **Project Settings > Script Properties**: add
@@ -30,6 +30,6 @@ One-way: the platform never edits your sheet. The script writes only two columns
 
 ## Notes
 
-- Phone numbers: with a country code, any country. Without one, the account's default country is assumed.
+- Phone numbers: always with the country code, any country (`919876543210` or `+44 7700 900123`). A number without one is refused, not guessed.
 - The secret sits in Script Properties, which only editors of the script can read. Anyone with edit access to the script can see it, so do not share edit access widely.
 - Edits made by other scripts or imports do not fire the trigger. Use the menu for those.

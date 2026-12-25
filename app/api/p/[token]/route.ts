@@ -1,5 +1,7 @@
+import { after } from "next/server";
 import { getAppDb } from "@/lib/db/app";
 import { submitPrivateFeedback } from "@/lib/escalation";
+import { tickIfIdle } from "@/lib/jobs/opportunistic";
 import { TOKEN_PATTERN } from "@/lib/links";
 import { log } from "@/lib/log";
 import { clientKey } from "@/lib/ratelimit";
@@ -20,20 +22,26 @@ export async function POST(request: Request, context: { params: Promise<{ token:
     const text = await request.text();
     if (text.length > MAX_BODY) return Response.json({ ok: false, message: "Too large" }, { status: 413 });
 
-    let chips: unknown;
     let note: unknown;
     let website: unknown;
     if (wantsJson) {
       const body = JSON.parse(text) as Record<string, unknown>;
-      ({ chips, note, website } = body);
+      ({ note, website } = body);
     } else {
       const form = new URLSearchParams(text);
-      chips = form.getAll("chips");
       note = form.get("note") ?? "";
       website = form.get("website") ?? "";
     }
 
-    const outcome = await submitPrivateFeedback(getAppDb(), token, { chips, note, website }, { visitor: clientKey(request) });
+    const outcome = await submitPrivateFeedback(getAppDb(), token, { note, website }, { visitor: clientKey(request) });
+    // Tell the owner soon, without waiting for the next tick. Outside a request (tests) the tick alone does it.
+    if (outcome.ok) {
+      try {
+        after(() => tickIfIdle(getAppDb()));
+      } catch {
+        // not inside a request
+      }
+    }
     if (wantsJson) {
       return outcome.ok
         ? Response.json({ ok: true })

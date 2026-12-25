@@ -14,7 +14,7 @@ export async function replayStoredEvent(db: Db, tenantId: string, eventId: strin
     return row ?? null;
   });
   if (!source) return null;
-  const result = await replayEvent(db, { sourceId: source.id, tenantId, fieldMapping: (source.fieldMapping ?? {}) as FieldMapping, triggerRule: source.triggerRule, defaultCountry: source.defaultCountry }, eventId);
+  const result = await replayEvent(db, { sourceId: source.id, tenantId, fieldMapping: (source.fieldMapping ?? {}) as FieldMapping, triggerRule: source.triggerRule }, eventId);
   await withTenant(db, tenantId, (tx) => audit(tx, tenantId, actor, "event.replayed", "inbox_event", eventId, { outcome: result.outcome }));
   return result;
 }

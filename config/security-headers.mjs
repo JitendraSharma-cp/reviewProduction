@@ -2,18 +2,18 @@
 //
 // The CSP allows inline scripts and styles because Next.js emits inline bootstrap scripts and Tailwind/Next inject styles; a
 // nonce-based policy is the next step once the pages are all dynamic. Everything else is closed: no framing (clickjacking),
-// no plugins, forms and base URLs only to this site, and the only third party is Cloudflare Turnstile on the public form.
+// no plugins, forms and base URLs only to this site, and no third-party scripts or frames at all.
 
 /** @param {{ dev?: boolean }} options */
 export function contentSecurityPolicy({ dev = false } = {}) {
   const directives = {
     "default-src": ["'self'"],
-    "script-src": ["'self'", "'unsafe-inline'", "https://challenges.cloudflare.com", ...(dev ? ["'unsafe-eval'"] : [])],
+    "script-src": ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "data:"],
     "font-src": ["'self'"],
     "connect-src": ["'self'", ...(dev ? ["ws:", "http:"] : [])],
-    "frame-src": ["https://challenges.cloudflare.com"],
+    "frame-src": ["'none'"],
     "frame-ancestors": ["'none'"],
     "base-uri": ["'self'"],
     "form-action": ["'self'"],

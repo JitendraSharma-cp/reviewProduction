@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Icon } from "@/components/Icons";
 import { eq } from "drizzle-orm";
 import { Tabs } from "@/components/Tabs";
 import { Badge, PageTitle, statusTone } from "@/components/ui";
@@ -17,10 +19,15 @@ export default async function TenantLayout({ children, params }: { children: Rea
   const base = `/admin/tenants/${id}`;
   return (
     <>
+      <Link href="/admin/tenants" className="mb-3 inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-brand-700">
+        <Icon name="chevright" className="h-4 w-4 rotate-180" />
+        All businesses
+      </Link>
       <PageTitle aside={<Badge tone={statusTone(tenant.status)}>{tenant.status}</Badge>}>{tenant.name}</PageTitle>
       <Tabs
         items={[
           { href: base, label: "Settings", exact: true },
+          { href: `${base}/form`, label: "Private form" },
           { href: `${base}/people`, label: "People" },
           { href: `${base}/events`, label: "Events" },
           { href: `${base}/messages`, label: "Messages" },

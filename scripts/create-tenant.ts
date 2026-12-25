@@ -4,7 +4,7 @@ import { createPool } from "../lib/db/client";
 import { ensureDefaultSources } from "../lib/intake/sources";
 import { loadEnv } from "../lib/env";
 
-// Creates a tenant with its default sources (webhook, quick add, file import, QR form), as the table owner (creating tenants is not something the
+// Creates a tenant with its default sources (webhook, quick add, file import), as the table owner (creating tenants is not something the
 // application role may do).
 //
 //   npm run tenant:create -- --name "CreatPix PMS"                 prints the URL and the secret once
@@ -42,7 +42,7 @@ async function main() {
       const tenant = (await client.query("insert into tenants (name) values ($1) returning id", [name])).rows[0].id as string;
       await client.query("insert into tenant_settings (tenant_id) values ($1)", [tenant]);
       await client.query("commit");
-      // The webhook, quick add, file import and QR form sources every business gets.
+      // The webhook, quick add and file import sources every business gets.
       const sources = await ensureDefaultSources(pool, tenant);
       publicKey = sources.webhookKey ?? "";
       secret = sources.webhookSecret ?? "";

@@ -20,15 +20,15 @@ async function main() {
   const env = loadEnv();
   const owner = createPool(env.DATABASE_URL_DIRECT, { max: 1 });
   try {
-    const { rows } = await owner.query("update tenant_settings set sending_enabled = $2, updated_at = now() where tenant_id = $1 returning send_delay_minutes", [tenantId, flag("on")]);
+    const { rows } = await owner.query("update tenant_settings set sending_enabled = $2, updated_at = now() where tenant_id = $1 returning send_delay_seconds", [tenantId, flag("on")]);
     if (rows.length === 0) throw new Error("No such tenant.");
     console.log(`Sending is now ${flag("on") ? "ON" : "OFF"} for ${tenantId}.`);
     if (flag("on") && flag("release")) {
       if (!env.APP_DATABASE_URL) throw new Error("APP_DATABASE_URL is needed to release held requests.");
       const app = createPool(env.APP_DATABASE_URL, { max: 1 });
       try {
-        const count = await releaseHeldRequests(createAppDb(app), tenantId, rows[0].send_delay_minutes, "script:set-sending");
-        console.log(`${count} held request(s) released. Each goes out after the usual ${rows[0].send_delay_minutes}-minute delay.`);
+        const count = await releaseHeldRequests(createAppDb(app), tenantId, rows[0].send_delay_seconds, "script:set-sending");
+        console.log(`${count} held request(s) released. Each goes out after the usual ${rows[0].send_delay_seconds}-second delay.`);
       } finally {
         await app.end();
       }

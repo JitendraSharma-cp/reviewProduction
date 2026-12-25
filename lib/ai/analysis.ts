@@ -9,10 +9,12 @@ import { z } from "zod";
 export type Urgency = "low" | "medium" | "high";
 
 export interface FeedbackInput {
+  /** What to call the customer. When `nameGiven` is false this is only a stand-in ("there"), not their real name. */
   customerName: string;
+  /** False when the sender gave no name and the business's stand-in was used. Defaults to true. */
+  nameGiven?: boolean;
   /** What the customer used: a service, or the business name. */
   service: string;
-  chips: string[];
   note: string;
 }
 
@@ -20,9 +22,11 @@ export interface Analysis {
   summary: string;
   urgency: Urgency;
   suggestedReply: string;
-  source: "gemini" | "rule-based";
+  source: "ai" | "rule-based";
   /** The model name, or "rule-based". */
   model: string;
+  /** Which AI service answered. Not set for the rule-based version. */
+  provider?: string;
   /** Plain-language reason, when the rule-based version was used because the AI was unavailable. */
   fallbackReason?: string;
 }
@@ -37,17 +41,6 @@ export const modelOutputSchema = z.object({
   urgency: z.preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase() : v), z.enum(["low", "medium", "high"])),
   suggested_reply: z.string().trim().min(1).max(800),
 });
-
-/** The topics a customer can tick. A business can later have its own list; these suit most service businesses. */
-export const DEFAULT_CHIPS = ["Waiting time or delay", "Staff or communication", "Quality of service or food", "Price or billing", "Cleanliness or ambience", "Something else"] as const;
-
-/** Keeps only topics from the list, once each. Anything else a client sends is dropped. */
-export function cleanChips(input: unknown, allowed: readonly string[] = DEFAULT_CHIPS): string[] {
-  if (!Array.isArray(input)) return [];
-  const out: string[] = [];
-  for (const chip of input) if (typeof chip === "string" && allowed.includes(chip) && !out.includes(chip)) out.push(chip);
-  return out;
-}
 
 /** Control characters out, whitespace collapsed, length capped. */
 export function cleanNote(input: unknown, max = 500): string {
@@ -67,25 +60,17 @@ export function redactForAi(note: string): string {
   return note.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]").replace(/\+?\d[\d\s().-]{6,}\d/g, "[number]");
 }
 
-const WEIGHTS: Record<string, number> = {
-  "Quality of service or food": 2,
-  "Staff or communication": 2,
-  "Waiting time or delay": 1,
-  "Price or billing": 1,
-  "Cleanliness or ambience": 1,
-  "Something else": 1,
-};
 const URGENT = /\b(urgent|asap|immediately|unsafe|not working|broken|legal|refund|cancel|rude|insult|sick|ill|allergic|allergy|poison|injur|harass|overcharg|cheat|fraud)\w*/i;
 
 /** The version that always works. */
 export function ruleBasedAnalysis(input: FeedbackInput, fallbackReason?: string): Analysis {
-  const score = input.chips.reduce((n, chip) => n + (WEIGHTS[chip] ?? 1), 0);
-  const urgency: Urgency = score >= 4 || URGENT.test(input.note) ? "high" : score >= 2 ? "medium" : "low";
-  const topics = input.chips.length ? input.chips.join(", ").toLowerCase() : "an unspecified concern";
+  const urgency: Urgency = URGENT.test(input.note) ? "high" : input.note.length >= 150 ? "medium" : "low";
+  const named = input.nameGiven !== false;
+  const gist = input.note.length > 200 ? `${input.note.slice(0, 197)}...` : input.note;
   return {
-    summary: `${input.customerName} raised a private concern about ${topics} (${input.service}).${input.note ? " A note was included." : ""}`.slice(0, 400),
+    summary: `${named ? input.customerName : "A customer"} wrote privately about ${input.service}: "${gist}"`.slice(0, 400),
     urgency,
-    suggestedReply: `Hi ${input.customerName}, thank you for telling us. We are sorry your visit was not what it should have been. Someone from our team will contact you shortly to understand what happened and make it right.`,
+    suggestedReply: `${named ? `Hi ${input.customerName},` : "Hello,"} thank you for telling us. We are sorry your visit was not what it should have been. Someone from our team will contact you shortly to understand what happened and make it right.`,
     source: "rule-based",
     model: "rule-based",
     fallbackReason,

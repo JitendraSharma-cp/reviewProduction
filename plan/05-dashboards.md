@@ -9,7 +9,7 @@ dashboard problem cannot affect them.
 | Role | Who | Sees and can do |
 |---|---|---|
 | **Super admin** | CreatPix team | Every tenant. Creates, edits and pauses tenants. Sets WhatsApp credentials (masked after saving), Place ID, field mappings, templates. Webhook logs, failures, replay. Health. Audit log. |
-| **Owner** | A client's business owner | Only their own business: customers, request statuses, private complaints with AI summary and suggested reply, stats, quick add, import, QR form, limited settings. **No tokens, no technical settings, no other tenants.** |
+| **Owner** | A client's business owner | Only their own business: customers, request statuses, private complaints with AI summary and suggested reply, stats, quick add, import, limited settings. **No tokens, no technical settings, no other tenants.** |
 | **Staff** | A client's employee | Quick add and a read-only view. Can be added later. |
 
 Every user has a membership (`role`, `tenant_id`; null for super admin). Every query filters by tenant, and RLS enforces it.
@@ -32,7 +32,6 @@ Every user has a membership (`role`, `tenant_id`; null for super admin). Every q
 2. **Customers and requests:** a list with status per request.
 3. **Quick add:** name, WhatsApp number with country code, service.
 4. **Import:** Excel or CSV, with column mapping and a preview.
-5. **QR / link form:** download a printable QR code and copy the link.
 6. **Feedback:** private complaints with the AI summary, urgency, and a suggested reply.
 7. **Settings (limited):** Google Place ID, owner alert number, pause sending. Delay within allowed limits.
 8. **Team:** invite staff (later).
@@ -76,18 +75,36 @@ optional for owners. Invite and reset links are copied by hand until an email se
 **Super admin (`/admin`):** the top bar has only Overview (with a health card that shows when the cron tick has gone quiet),
 Businesses and Super admins (invite another, delete one; you cannot delete yourself or the last one). Everything else lives
 inside one business, as tabs, so nothing from different businesses is mixed on a page: **Settings** (collapsible sections:
-sending, review settings, WhatsApp sender, sources, rename, delete), **People** (invite, reset link, disable, delete),
+sending, review settings, missing details, AI summaries, WhatsApp sender, sources with a sample-payload check, rename, delete), **People** (invite, reset link, disable, delete),
 **Events** (with replay), **Messages**, **Private feedback**, **Jobs** and **Audit log**. Phone numbers are masked.
 Deleting a business needs its exact name typed, removes everything it owns and the people who belonged only to it, and
 cannot be undone; its own audit entries go with it, so a line is written to the server log. Every business sends from its own
 WhatsApp number: there is no shared CreatPix number and no language setting.
 
-**Locked features:** when the super admin switches a source off (quick add, file import, QR form or Google Sheet), the owner's
+**Every business configures its own:** Google Place ID, owner alert number, delay, sending, WhatsApp number and templates, sources
+(mapping and trigger rule), the name and service label used when a sender leaves them out, the business's default country, and AI summaries (on or off, and its own Gemini key). The owner can change the first
+group; limits, model names, the WhatsApp sender and sources are for the super admin.
+
+**A sender may give only a number.** The WhatsApp number is the only thing an event must carry. No name: the business's stand-in
+("there") is used, and a real name that arrives later replaces it (a real name is never replaced by the stand-in). No service: the
+business's default label, or the business name. No status: the trigger rule decides. No event ID: the same number is not asked again
+within the business's repeat window. The super admin can paste a sample payload under a source and see exactly what would be read
+from it, which fields were missing, and every path in it, so a CRM with odd field names can be mapped without sending test events.
+
+**AI service:** any of nine services (Gemini, Claude, ChatGPT, Grok, Groq, Perplexity, Mistral, DeepSeek, OpenRouter). A business
+uses its own service, key and models when it has set them; otherwise the platform's, which a super admin sets on the **AI service**
+page (stored encrypted; the `GEMINI_*` environment variables are only a legacy fallback). With AI off, or nothing set anywhere,
+the plain rule-based summary is used and the owner is still alerted. Each form has a **Test it** button.
+
+**Wait before sending:** set in hours, minutes and seconds. The shortest is 10 seconds (the default). Owners can go up to 24
+hours, super admins up to 7 days. The one-minute tick means a send can run up to a minute after the wait ends.
+
+**Locked features:** when the super admin switches a source off (quick add, file import or Google Sheet), the owner's
 matching menu entry shows a lock, the page says "locked, ask your provider to enable it", and the server refuses the action
 with the same message.
 
 **Business owner (`/app`):** requests with filters, search and CSV export, private feedback with the AI summary and suggested
-reply, quick add, file import (preview, then batches of 200, duplicates reported), the QR form with a printable page, Google Sheet
+reply, quick add, file import (preview, then batches of 200, duplicates reported), Google Sheet
 connection (secret shown once), and settings (Place ID or pasted review link, owner alert number, delay, language, sending
 on/off; sending cannot be turned on without a Place ID). No tokens or technical settings.
 

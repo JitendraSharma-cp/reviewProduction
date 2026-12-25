@@ -12,7 +12,7 @@
 | 6 | **TypeScript everywhere.** One Next.js app, Zod, Tailwind, Drizzle ORM. | Reuse what the team knows. Research found no reason for a second language. |
 | 7 | **PostgreSQL** replaces Redis and Google Sheets as the source of truth. Plain Postgres only, no vendor-specific features. | Keeps a later move (Render, Supabase, AWS) to days, not a rewrite |
 | 8 | **Jobs run behind a `JobQueue` interface.** Free stage: jobs table plus a tick endpoint. Paid stage: pg-boss on a small always-on worker. | Swap the engine without touching business logic |
-| 9 | **Client owners get their own dashboard**, in addition to the super admin dashboard. For clients with no system at all, the dashboard is how they manage everything (quick-add, import, QR form). | Clients without a CRM still need a way in |
+| 9 | **Client owners get their own dashboard**, in addition to the super admin dashboard. For clients with no system at all, the dashboard is how they manage everything (quick-add, import). | Clients without a CRM still need a way in |
 | 10 | **Login: Better Auth**, self-hosted, our own tables. 2-step verification required for super admins. | 2FA, invites and roles without writing security code ourselves. **Verify** password reset and session revocation in its docs before committing. |
 | 11 | **No opt-in screen** in the product. | Sir's request. See consent handling below. |
 | 12 | Meta/WhatsApp: CreatPix is verified. The demo's number, token and templates carry over for tenant #1. Other clients get their own number later through Embedded Signup. | Already done for tenant #1 |
@@ -30,7 +30,6 @@ messages and requires businesses to honour opt-outs. India's DPDP Act requires c
 - Each tenant has a setting: "Consent is collected by the client (contract, onboarding, bill, form)".
 - The client agreement states who collects consent.
 - Messages include a way to stop, and a stop request blocks all further sends to that number (the `suppressions` table).
-- The QR form (customer enters their own number) records the moment the customer submitted it.
 
 ## Deliberately NOT in the first six months
 

@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { AiQuickCache, FormConfig } from "../form";
 
 // Every business table carries tenant_id. The migration "security" turns on forced
 // row-level security for all of them, so the database, not only the application,
@@ -32,7 +33,9 @@ export const tenantStatus = pgEnum("tenant_status", ["active", "paused"]);
 export const senderMode = pgEnum("sender_mode", ["own", "shared", "disabled"]);
 export const sourceType = pgEnum("source_type", ["webhook", "sheet", "csv", "quick_add", "qr_form", "poll"]);
 export const inboxStatus = pgEnum("inbox_status", ["received", "processed", "failed", "duplicate", "held", "ignored"]);
-export const requestStatus = pgEnum("request_status", ["scheduled", "sent", "link_opened", "escalated", "held", "failed", "cancelled"]);
+// "pending": entered, waiting for the customer to pay. "ready": imported, waiting for someone to press Start sending.
+// "resolved": private feedback the business has marked as fixed.
+export const requestStatus = pgEnum("request_status", ["scheduled", "sent", "link_opened", "escalated", "held", "failed", "cancelled", "pending", "ready", "resolved"]);
 export const jobStatus = pgEnum("job_status", ["pending", "running", "done", "failed"]);
 export const sendStatus = pgEnum("send_status", ["queued", "sent", "delivered", "read", "failed", "unknown"]);
 
@@ -54,15 +57,36 @@ export const tenantSettings = pgTable("tenant_settings", {
     .primaryKey()
     .references(() => tenants.id, { onDelete: "cascade" }),
   googlePlaceId: text("google_place_id"),
-  sendDelayMinutes: integer("send_delay_minutes").notNull().default(120),
+  sendDelaySeconds: integer("send_delay_seconds").notNull().default(10),
   // Who collects the customer's consent: "client_collects" until the product collects it itself.
   consentMode: text("consent_mode").notNull().default("client_collects"),
   ownerAlertPhone: text("owner_alert_phone"),
   // Nothing is sent for a tenant until this is turned on.
   sendingEnabled: boolean("sending_enabled").notNull().default(false),
-  // The public QR/link form asks one number at most once in this many hours (0 turns the limit off).
-  qrCooldownHours: integer("qr_cooldown_hours").notNull().default(24),
+  // The country assumed for a phone number typed or sent without a country code. A two-letter code, India unless the business picks another.
+  defaultCountry: text("default_country").notNull().default("IN"),
   messageWording: jsonb("message_wording").$type<Record<string, string>>(),
+  // What to call a customer, and what to call the service, when the sender does not give one.
+  defaultCustomerName: text("default_customer_name").notNull().default("there"),
+  defaultServiceLabel: text("default_service_label"),
+  // AI summaries of private feedback: on or off for this business, and an optional key of its own. With no key of its own a
+  // business uses the platform's key. The key is encrypted like the WhatsApp token and never read back to a screen.
+  aiEnabled: boolean("ai_enabled").notNull().default(true),
+  aiProvider: text("ai_provider"),
+  aiKeyEnc: text("ai_key_enc"),
+  aiKeyVersion: integer("ai_key_version").notNull().default(1),
+  aiModel: text("ai_model"),
+  aiFallbackModel: text("ai_fallback_model"),
+  // What kind of business this is. Picks the starting services, quick messages and wording.
+  businessType: text("business_type").notNull().default("other"),
+  // The services staff pick from when they add a customer.
+  services: jsonb("services").$type<string[]>().notNull().default([]),
+  // The business's own wording and look for the private feedback form. Anything left out uses the default.
+  formConfig: jsonb("form_config").$type<FormConfig>().notNull().default({}),
+  // Quick messages written by the AI when the business has not set its own, kept so it is not asked every time.
+  aiQuick: jsonb("ai_quick").$type<AiQuickCache>(),
+  // Send a short apology to a customer who writes in privately.
+  autoReply: boolean("auto_reply").notNull().default(true),
   updatedAt: updatedAt(),
 });
 
@@ -76,6 +100,9 @@ export const tenantWhatsapp = pgTable("tenant_whatsapp", {
   keyVersion: integer("key_version").notNull().default(1),
   clientTemplate: text("client_template"),
   alertTemplate: text("alert_template"),
+  // The automatic apology after private feedback, and the "it is fixed, please review us" message.
+  replyTemplate: text("reply_template"),
+  resolvedTemplate: text("resolved_template"),
   // The category Meta last reported for the template, so a change is noticed.
   templateCategory: text("template_category"),
   senderMode: senderMode("sender_mode").notNull().default("disabled"),
@@ -96,7 +123,6 @@ export const tenantSources = pgTable(
     secretHash: text("secret_hash"),
     fieldMapping: jsonb("field_mapping").$type<Record<string, string>>().notNull().default({}),
     triggerRule: jsonb("trigger_rule").$type<Record<string, unknown>>().notNull().default({}),
-    defaultCountry: text("default_country").notNull().default("IN"),
     enabled: boolean("enabled").notNull().default(true),
     createdAt: createdAt(),
   },
@@ -155,6 +181,11 @@ export const reviewRequests = pgTable(
     runAt: timestamp("run_at", { withTimezone: true }).notNull(),
     // 128 bits of randomness, generated by the application. Looked up through resolve_link().
     linkToken: text("link_token").notNull().unique(),
+    // Set for customers that came in together from one imported file, so they can be started together.
+    batchId: text("batch_id"),
+    batchLabel: text("batch_label"),
+    // When a waiting customer was marked as paid.
+    paidAt: timestamp("paid_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -162,6 +193,7 @@ export const reviewRequests = pgTable(
     // One request per inbound event, so processing an event twice (a retry, a replay) cannot ask twice.
     uniqueIndex("review_requests_event_key").on(t.tenantId, t.inboxEventId),
     index("review_requests_tenant_status_idx").on(t.tenantId, t.status),
+    index("review_requests_tenant_batch_idx").on(t.tenantId, t.batchId),
     check("review_requests_link_token_len", sql`length(${t.linkToken}) >= 22`),
     foreignKey({ columns: [t.tenantId, t.customerId], foreignColumns: [customers.tenantId, customers.id], name: "review_requests_customer_fk" }),
     foreignKey({ columns: [t.tenantId, t.inboxEventId], foreignColumns: [inboxEvents.tenantId, inboxEvents.id], name: "review_requests_event_fk" }),
@@ -210,7 +242,7 @@ export const messageSends = pgTable(
   ]
 );
 
-/** Taps on the review button. */
+/** Visits to the two buttons in the message: "review" (Google) and "private" (the feedback form). */
 export const linkEvents = pgTable(
   "link_events",
   {
@@ -233,13 +265,19 @@ export const escalations = pgTable(
     id: id(),
     tenantId: tenantId(),
     requestId: uuid("request_id").notNull(),
-    chips: text("chips").array().notNull().default(sql`'{}'::text[]`),
     note: text("note"),
     aiSummary: text("ai_summary"),
     urgency: text("urgency"),
     suggestedReply: text("suggested_reply"),
     aiSource: text("ai_source"),
     ownerAlertStatus: text("owner_alert_status"),
+    // The apology sent to the customer, or why none went out.
+    replyText: text("reply_text"),
+    replyNote: text("reply_note"),
+    // Set when the business marks the problem fixed, and why the follow-up did not go out if it did not.
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: text("resolved_by"),
+    followupNote: text("followup_note"),
     createdAt: createdAt(),
   },
   (t) => [

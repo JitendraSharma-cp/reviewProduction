@@ -64,8 +64,7 @@ mode may be acceptable, to be confirmed.
 - Signed, unguessable customer links.
 - Login on every dashboard route (server-checked), 2FA for super admins, audit log.
 - **Tenant isolation tested explicitly** (cross-tenant access must fail), as the non-owner database role. This matters more now that clients log in directly.
-- Rate limits on public routes. Cloudflare Turnstile or similar on the QR form and private form.
-- The QR form lets a customer type a number, so it could be abused to message third parties. Controls: rate limit per IP and tenant, one request per phone per cooldown, Turnstile, and owner visibility of every request.
+- Rate limits on public routes. A honeypot and rate limits on the private form.
 - The permanent Meta token lives only in the host's secrets and encrypted in the database, never in the repo.
 
 ## Operational risks

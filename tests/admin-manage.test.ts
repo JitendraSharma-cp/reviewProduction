@@ -49,7 +49,7 @@ describe.skipIf(!adminReady)("super admin actions stay inside one business", () 
 
   it("turning sending on for one business releases only its own held requests", async () => {
     const held = await seedRequest(t, b, { status: "held", job: false });
-    await saveSettings(t.adminDb!, a, { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "", delayMinutes: 5 }, actor, { maxDelayMinutes: 100 });
+    await saveSettings(t.adminDb!, a, { placeId: "ChIJk-6QF66bXjkRJhE1lPArl4U", ownerPhone: "", delaySeconds: 300 }, actor, { maxDelaySeconds: 6000 });
     expect(await setSending(t.adminDb!, a, true, actor)).toEqual({ ok: true, released: 0 });
     expect((await one("select status from review_requests where id = $1", [held.requestId])).status).toBe("held");
     expect((await one("select sending_enabled, google_place_id from tenant_settings where tenant_id = $1", [b]))).toEqual({ sending_enabled: false, google_place_id: null });
@@ -64,7 +64,7 @@ describe.skipIf(!adminReady)("super admin actions stay inside one business", () 
 
   it("another business's source cannot be changed or given a new secret through this business", async () => {
     expect(await rotateSourceSecret(t.adminDb!, a, sourceB, actor)).toBeNull();
-    expect(await saveSource(t.adminDb!, a, sourceB, { enabled: false, defaultCountry: "IN", fieldMapping: {}, triggerRule: {} }, actor)).toMatchObject({ ok: false });
+    expect(await saveSource(t.adminDb!, a, sourceB, { enabled: false, fieldMapping: {}, triggerRule: {} }, actor)).toMatchObject({ ok: false });
     expect((await one("select enabled, secret_hash from tenant_sources where id = $1", [sourceB]))).toEqual({ enabled: true, secret_hash: "x" });
   });
 
@@ -96,21 +96,22 @@ describe.skipIf(!adminReady)("super admin actions stay inside one business", () 
 
   it("a source the super admin turns off is locked for the business: shown as locked and refused with a clear message", async () => {
     const tenant = await seedTenant(t, "locks", { sending: false, mode: "none" });
-    for (const [type, enabled] of [["quick_add", true], ["csv", false], ["qr_form", false], ["sheet", false]] as const) {
+    for (const [type, enabled] of [["quick_add", true], ["csv", false], ["sheet", false]] as const) {
       await t.owner.query("insert into tenant_sources (tenant_id, type, name, public_key, enabled) values ($1, $2, $3, $4, $5)", [tenant, type, `Test ${type}`, `lk-${type}-${stamp}`, enabled]);
     }
-    expect(await featureAccess(t.db, tenant)).toEqual({ quick_add: true, csv: false, qr_form: false, sheet: false });
+    expect(await featureAccess(t.db, tenant)).toEqual({ quick_add: true, csv: false, sheet: false });
     await expect(connectSheet(t.db, tenant, "user:o", { rotate: true })).rejects.toThrow(LOCKED_MESSAGE);
 
     await t.owner.query("update tenant_sources set enabled = false where tenant_id = $1 and type = 'quick_add'", [tenant]);
     expect((await featureAccess(t.db, tenant)).quick_add).toBe(false);
-    await expect(quickAdd(t.db, tenant, { name: "Asha", phone: "9876543210" })).rejects.toThrow(LOCKED_MESSAGE);
+    await expect(quickAdd(t.db, tenant, { name: "Asha", phone: "919876543210" })).rejects.toThrow(LOCKED_MESSAGE);
 
     await t.owner.query("update tenant_sources set enabled = true where tenant_id = $1 and type in ('quick_add', 'sheet')", [tenant]);
     expect(await featureAccess(t.db, tenant)).toMatchObject({ quick_add: true, sheet: true });
-    // A business with no Google Sheet source yet can still connect one, so it is not shown as locked.
+    // A business with no Google Sheet source at all is locked too: only a super admin switching the source on opens it.
     const fresh = await seedTenant(t, "no-sheet-yet", { sending: false, mode: "none" });
-    expect((await featureAccess(t.db, fresh)).sheet).toBe(true);
+    expect((await featureAccess(t.db, fresh)).sheet).toBe(false);
+    await expect(connectSheet(t.db, fresh, "user:o")).rejects.toThrow(LOCKED_MESSAGE);
   });
 
   it("renames a business and refuses a bad name", async () => {

@@ -21,24 +21,18 @@ export interface SheetConnection {
 export async function connectSheet(db: Db, tenantId: string, actor: string, options: { rotate?: boolean } = {}): Promise<SheetConnection> {
   return withTenant(db, tenantId, async (tx) => {
     const [existing] = await tx
-      .select({ id: tenantSources.id, publicKey: tenantSources.publicKey, enabled: tenantSources.enabled })
+      .select({ id: tenantSources.id, publicKey: tenantSources.publicKey, enabled: tenantSources.enabled, secretHash: tenantSources.secretHash })
       .from(tenantSources)
       .where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.type, "sheet")))
       .limit(1);
+    // The source is made by a super admin when it enables the feature. No source, or one that is off, means locked.
+    if (!existing || !existing.enabled) throw new Error(LOCKED_MESSAGE);
+    const firstSecret = !existing.secretHash;
+    if (!firstSecret && !options.rotate) return { publicKey: existing.publicKey, created: false };
     const creds = newSourceCredentials();
-    if (existing) {
-      if (!existing.enabled) throw new Error(LOCKED_MESSAGE);
-      if (!options.rotate) return { publicKey: existing.publicKey, created: false };
-      await tx.update(tenantSources).set({ secretHash: creds.secretHash }).where(eq(tenantSources.id, existing.id));
-      await audit(tx, tenantId, actor, "source.secret_rotated", "tenant_source", existing.id, { type: "sheet" });
-      return { publicKey: existing.publicKey, secret: creds.secret, created: false };
-    }
-    const [row] = await tx
-      .insert(tenantSources)
-      .values({ tenantId, type: "sheet", name: "Google Sheet", publicKey: creds.publicKey, secretHash: creds.secretHash, triggerRule: { acceptAll: true } })
-      .returning({ id: tenantSources.id });
-    await audit(tx, tenantId, actor, "source.created", "tenant_source", row.id, { type: "sheet" });
-    return { publicKey: creds.publicKey, secret: creds.secret, created: true };
+    await tx.update(tenantSources).set({ secretHash: creds.secretHash }).where(eq(tenantSources.id, existing.id));
+    await audit(tx, tenantId, actor, firstSecret ? "source.secret_created" : "source.secret_rotated", "tenant_source", existing.id, { type: "sheet" });
+    return { publicKey: existing.publicKey, secret: creds.secret, created: firstSecret };
   });
 }
 
@@ -47,9 +41,9 @@ export function webhookUrl(baseUrl: string, publicKey: string): string {
   return `${baseUrl.replace(/\/$/, "")}/api/w/${publicKey}`;
 }
 
-export async function sheetSource(db: Db, tenantId: string): Promise<{ publicKey: string } | null> {
+export async function sheetSource(db: Db, tenantId: string): Promise<{ publicKey: string; hasSecret: boolean } | null> {
   return withTenant(db, tenantId, async (tx) => {
-    const [row] = await tx.select({ publicKey: tenantSources.publicKey }).from(tenantSources).where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.type, "sheet"))).limit(1);
-    return row ?? null;
+    const [row] = await tx.select({ publicKey: tenantSources.publicKey, secretHash: tenantSources.secretHash }).from(tenantSources).where(and(eq(tenantSources.tenantId, tenantId), eq(tenantSources.type, "sheet"))).limit(1);
+    return row ? { publicKey: row.publicKey, hasSecret: Boolean(row.secretHash) } : null;
   });
 }

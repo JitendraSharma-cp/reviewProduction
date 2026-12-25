@@ -23,7 +23,7 @@ npm run dev                 # http://localhost:3000, health check at /api/health
 | `npm run db:setup-app-role` | Gives `app_user` a login and saves `APP_DATABASE_URL` to `.env` |
 | `npm run db:setup-admin-role` | Gives `admin_user` (the super admin dashboard's role) a login and saves `ADMIN_DATABASE_URL` to `.env` (`-- --rotate` for a new password) |
 | `npm run admin:create -- --email you@example.com` | Makes the first super admin: prints a one-time, 24-hour link to set the password (there is no public sign-up) |
-| `npm run tenant:create -- --name "..." [--save-dev]` | Creates a tenant with its four default sources (webhook, quick add, file import, QR form), sending OFF |
+| `npm run tenant:create -- --name "..." [--save-dev]` | Creates a tenant with its three default sources (webhook, quick add, file import), sending OFF |
 | `npm run tenants:ensure-sources [-- --tenant <id>]` | Adds any default source a tenant is missing |
 | `npm run tenant:whatsapp -- --tenant <id> --mode own\|disabled ...` | Sets how a tenant sends (own-number tokens come from `TENANT_WA_TOKEN`, are encrypted, never shown) |
 | `npm run tenant:sending -- --tenant <id> --on [--release]` | Turns sending on (and releases held requests) or `--off` |
@@ -32,7 +32,7 @@ npm run dev                 # http://localhost:3000, health check at /api/health
 
 ## Operating it
 
-`plan/12-operations.md` has the setup guides (Meta templates and webhook, cron-job.org, Turnstile, Vercel variables), monitoring,
+`plan/12-operations.md` has the setup guides (Meta templates and webhook, cron-job.org, Vercel variables), monitoring,
 and the launch checklist. Backups: `npm run backup` (encrypted file in `backups/`) and `npm run backup -- --drill <file>` (restores
 into a scratch schema and checks every table's row count).
 
@@ -42,6 +42,6 @@ into a scratch schema and checks every table's row count).
 2. `npm run admin:create -- --email you@example.com` and open the link it prints. Set a password of at least 12 characters.
 3. Sign in at `/login`. A super admin must turn on 2-step verification (`/account`) before the admin pages open.
 4. In **/admin**, create a business, then invite its owner from the business page (copy the invite link, no email is sent yet).
-5. Owners sign in and use **/app**: requests, private feedback, quick add, file import, QR form, Sheet connection and settings.
+5. Owners sign in and use **/app**: requests, private feedback, quick add, file import, Sheet connection and settings.
 
 The app never connects as the table owner: Neon's owner role bypasses row-level security. See `plan/03-data-model.md`.

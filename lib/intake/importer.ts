@@ -5,11 +5,13 @@ import type { Db } from "@/lib/db/tenant";
 import { cleanText } from "./fields";
 import { normalizePhone } from "./phone";
 import { ingestEvent, type IntakeResult, type IntakeSource } from "./pipeline";
+import { isPaidLabel } from "./trigger";
 
 /**
  * Import from an Excel or CSV file, in two steps the dashboard can show: read the file and suggest how its columns
- * map, let the owner correct that and see a preview, then import in batches. Every row goes through the same pipeline
- * as a webhook, so the STOP list, the delay and "held until sending is on" apply to imported customers too.
+ * map, let the owner correct that and see a preview, then import in batches. Only a number is required. Every row goes
+ * through the same pipeline as a webhook, so the STOP list and the rest apply to imported customers too. From the
+ * dashboard they wait for "Start sending"; a status column that says a row is not paid yet keeps it waiting for payment.
  * Importing the same file again finds the same rows and drops them as duplicates.
  */
 
@@ -65,11 +67,16 @@ export async function parseSpreadsheet(bytes: Uint8Array, filename: string): Pro
   return { headers, rows };
 }
 
-export type ColumnField = "name" | "phone" | "service" | "id" | "date";
+export type ColumnField = "name" | "phone" | "service" | "id" | "date" | "status";
 export type ColumnMapping = Partial<Record<ColumnField, number>>;
 
+/** Tried in turn for the number, so "Mobile" wins over a "Bill No" that comes first in the file. */
+const PHONE_GUESSES = [/whats\s*app/i, /mobile|phone|contact|cell/i, /^(?!.*(?:invoice|bill|receipt|order|booking|\bref)).*(?:number|\bno\.?$)/i];
+
 const GUESSES: Array<[ColumnField, RegExp]> = [
-  ["phone", /whats\s*app|mobile|phone|contact|cell|number|no\.?$/i],
+  ["phone", PHONE_GUESSES[0]],
+  // Before "id", so that "Bill status" is read as a status. Only a header that says status, or is just "Paid?".
+  ["status", /status|^\s*paid\s*\??\s*$/i],
   ["name", /(customer|client|guest|patient|party|full)?[\s_]*name$/i],
   ["service", /service|project|item|treatment|product|description|particular/i],
   ["id", /invoice|bill|receipt|order|booking|reference|\bref\b|\bid\b/i],
@@ -81,12 +88,8 @@ export function suggestMapping(headers: string[]): ColumnMapping {
   const mapping: ColumnMapping = {};
   const taken = new Set<number>();
   for (const [field, pattern] of GUESSES) {
-    let index = headers.findIndex((header, i) => !taken.has(i) && pattern.test(header));
-    // "WhatsApp" beats a plain "Phone" or "Contact number" when a file has both.
-    if (field === "phone") {
-      const whatsapp = headers.findIndex((header) => /whats\s*app/i.test(header));
-      if (whatsapp >= 0) index = whatsapp;
-    }
+    const find = (test: RegExp) => headers.findIndex((header, i) => !taken.has(i) && test.test(header));
+    const index = field === "phone" ? (PHONE_GUESSES.map(find).find((i) => i >= 0) ?? -1) : find(pattern);
     if (index >= 0) {
       mapping[field] = index;
       taken.add(index);
@@ -103,9 +106,14 @@ export interface ImportItem {
   service: string;
   id: string;
   date: string;
+  /** False when a status column says this customer has not paid yet. True when there is no status column. */
+  paid: boolean;
   /** Why this row can't be imported, or null. */
   problem: string | null;
 }
+
+/** "Paid", "Done", "Yes"... A blank cell in a status column means not yet. */
+const paidCell = (value: string): boolean => /^(yes|y|true|1)$/i.test(value.trim()) || isPaidLabel(value);
 
 export function buildItems(sheet: ParsedSheet, mapping: ColumnMapping, defaultCountry = "IN"): ImportItem[] {
   const at = (row: string[], field: ColumnField) => (mapping[field] === undefined ? "" : (row[mapping[field]!] ?? ""));
@@ -113,8 +121,9 @@ export function buildItems(sheet: ParsedSheet, mapping: ColumnMapping, defaultCo
     const name = cleanText(at(row, "name"), 80);
     const rawPhone = at(row, "phone");
     const phone = normalizePhone(rawPhone, defaultCountry);
-    const problem = !name ? "No name" : !rawPhone ? "No WhatsApp number" : !phone ? "The number could not be read" : null;
-    return { line: i + 2, name, phone, service: cleanText(at(row, "service"), 80), id: cleanText(at(row, "id"), 60), date: cleanText(at(row, "date"), 40), problem };
+    const problem = !rawPhone ? "No WhatsApp number" : !phone ? "The number could not be read" : null;
+    const paid = mapping.status === undefined ? true : paidCell(at(row, "status"));
+    return { line: i + 2, name, phone, service: cleanText(at(row, "service"), 80), id: cleanText(at(row, "id"), 60), date: cleanText(at(row, "date"), 40), paid, problem };
   });
 }
 
@@ -124,6 +133,8 @@ export interface ImportPreview {
   problems: number;
   /** Rows the file repeats (same number, service, id and date). */
   repeated: number;
+  /** Importable rows a status column marks as not paid yet. */
+  notPaid: number;
   sample: ImportItem[];
   firstProblems: Array<{ line: number; problem: string }>;
 }
@@ -143,6 +154,7 @@ export function previewItems(items: ImportItem[]): ImportPreview {
     ready: items.length - bad.length - repeated,
     problems: bad.length,
     repeated,
+    notPaid: items.filter((item) => !item.problem && !item.paid).length,
     sample: items.slice(0, 20),
     firstProblems: bad.slice(0, 50).map((item) => ({ line: item.line, problem: item.problem! })),
   };
@@ -153,7 +165,12 @@ const importKey = (item: ImportItem): string => `imp:${createHash("sha256").upda
 
 export interface ImportSummary {
   processed: number;
+  /** Messages scheduled straight away (not used by the dashboard, which starts them with a button). */
   accepted: number;
+  /** Waiting for "Start sending". */
+  ready: number;
+  /** Waiting to be marked paid. */
+  waiting: number;
   held: number;
   duplicate: number;
   ignored: number;
@@ -162,13 +179,20 @@ export interface ImportSummary {
   problems: Array<{ line: number; reason: string }>;
 }
 
+export interface ImportOptions {
+  concurrency?: number;
+  /** "ready": keep them waiting for "Start sending" (the dashboard). "send": schedule each after the usual wait. */
+  mode?: "send" | "ready";
+  batch?: { id: string; label: string };
+}
+
 /**
  * Imports one batch (at most IMPORT_BATCH rows). `held` counts rows saved but held back because sending is
  * off or the customer opted out, so the totals add up to `processed`.
  */
-export async function importRows(db: Db, source: IntakeSource, items: ImportItem[], options: { concurrency?: number } = {}): Promise<ImportSummary> {
+export async function importRows(db: Db, source: IntakeSource, items: ImportItem[], options: ImportOptions = {}): Promise<ImportSummary> {
   if (items.length > IMPORT_BATCH) throw new ImportError(`Import at most ${IMPORT_BATCH} rows at a time.`);
-  const summary: ImportSummary = { processed: 0, accepted: 0, held: 0, duplicate: 0, ignored: 0, rejected: 0, problems: [] };
+  const summary: ImportSummary = { processed: 0, accepted: 0, ready: 0, waiting: 0, held: 0, duplicate: 0, ignored: 0, rejected: 0, problems: [] };
   const note = (line: number, reason: string) => {
     if (summary.problems.length < 100) summary.problems.push({ line, reason });
   };
@@ -184,10 +208,13 @@ export async function importRows(db: Db, source: IntakeSource, items: ImportItem
       }
       const payload = { event: "import", event_id: importKey(item), client_name: item.name, whatsapp_number: item.phone, project_name: item.service };
       try {
-        const result: IntakeResult = await ingestEvent(db, source, payload, JSON.stringify(payload));
+        const mode = options.mode === "ready" ? (item.paid ? "ready" : "pending") : "send";
+        const result: IntakeResult = await ingestEvent(db, source, payload, JSON.stringify(payload), { mode, batch: options.batch });
         switch (result.outcome) {
           case "accepted":
-            if (result.held) summary.held++;
+            if (result.status === "held") summary.held++;
+            else if (result.status === "ready") summary.ready++;
+            else if (result.status === "pending") summary.waiting++;
             else summary.accepted++;
             break;
           case "duplicate":

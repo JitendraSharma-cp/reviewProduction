@@ -15,13 +15,12 @@ of them with comments. Never paste real values into chat, tickets or the reposit
 | `APP_DATABASE_URL` | the app | Role `app_user`, made by `npm run db:setup-app-role` (it prints nothing and writes the line to `.env`). Copy that value to Vercel. |
 | `ADMIN_DATABASE_URL` | super admin pages | Role `admin_user`, made by `npm run db:setup-admin-role`. |
 | `BETTER_AUTH_SECRET` | login | 32 or more random characters. Changing it signs everyone out. |
-| `APP_BASE_URL` | login cookies, invite links, QR codes | The public address, no trailing slash. |
+| `APP_BASE_URL` | login cookies and invite links | The public address, no trailing slash. |
 | `MASTER_KEY` | tenants with their own WhatsApp number | 32 bytes, base64. **Losing it makes stored tenant tokens unreadable.** Store a copy outside the database. |
 | `TICK_SECRET` | the job tick | 16+ characters. |
 | `WHATSAPP_API_VERSION` | the WhatsApp API version (default v25.0) | Each business has its own phone number ID, token and template names, set in the admin dashboard. There is no platform-wide number. |
 | `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | Meta's webhook | See section 2. |
-| `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | the public QR form | Without the secret the form answers 503 in production. |
-| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | AI summary | Optional. Without a key the rule-based summary is used. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | AI summary | Optional legacy fallback. The platform's AI service is normally set on the admin **AI service** page (any provider). A business with its own key uses that instead. With no key anywhere the rule-based summary is used. |
 | `SENTRY_DSN` | error reports | Optional. |
 | `BACKUP_KEY` | backups | Optional. If unset a key is derived from `MASTER_KEY`. |
 
@@ -29,7 +28,8 @@ Add `NEXT_PUBLIC_*` values before the first build: they are baked in at build ti
 
 ## 2. WhatsApp setup (Meta)
 
-1. **Templates** (WhatsApp Manager, Message templates). Submit both and wait for **Approved**:
+1. **Templates** (WhatsApp Manager, Message templates). Submit all four and wait for **Approved**. The two below are needed
+   to send at all; the apology and "resolved" templates are in [14-customer-flow.md](14-customer-flow.md):
    - *Client template*, language `en` (the same template under other language codes, such as `hi` and `gu`, is optional: the app asks for the tenant's language and falls back to another code if Meta reports the template missing): a body with **two** variables and
      **two URL buttons**. Body `{{1}}` is the customer's name and `{{2}}` the service or business name. Button 1 is
      "Write a Google review" with the URL `https://<APP_BASE_URL host>/r/{{1}}`. Button 2 is "Tell us privately" with
@@ -91,13 +91,12 @@ npm run backup -- --drill backups/<file>.fpb    # restore into a scratch schema,
 - [ ] Neon (or RDS) plan with at least 7 days of restore history, in a company-owned account.
 - [ ] `ADMIN_DATABASE_URL` and `APP_DATABASE_URL` set on the host, the owner string only in a place that runs migrations.
 - [ ] Every super admin has 2-step verification on (the app forces it) and the backup codes are stored.
-- [ ] Turnstile keys set, the public form tested once.
 - [ ] Meta webhook signature secret set; `/api/whatsapp/webhook` rejects an unsigned POST (tested in the suite).
 - [ ] Uptime monitor on `/api/health` and `/api/health/ticks`, both triggers on the tick.
 - [ ] Sentry DSN set and one test error seen.
 - [ ] A backup taken, copied off-site and drilled.
 - [ ] Data processing agreement signed with the client (`13-data-agreement.md`), after a lawyer's review.
-- [ ] Gemini: a paid key or a decision to run rule-based only (the free tier may use content to improve Google products).
+- [ ] AI: a paid key for the chosen service, or a decision to run rule-based only (free tiers may use content to improve the provider's products). Set it on the admin "AI service" page.
 
 ## 7. Known limits of the free build
 
@@ -105,5 +104,5 @@ npm run backup -- --drill backups/<file>.fpb    # restore into a scratch schema,
 - Free Neon scales to zero, so the first request after a quiet period is slower.
 - No email sender: invite and reset links are copied by hand from the dashboard.
 - The security headers' CSP allows inline scripts (Next.js needs them without a nonce setup). It blocks framing, plugins, off-site forms
-  and every third party except Cloudflare Turnstile. Tightening to nonces is a later step.
+  and every third party. Tightening to nonces is a later step.
 - Staff accounts exist in the schema but have no screens.

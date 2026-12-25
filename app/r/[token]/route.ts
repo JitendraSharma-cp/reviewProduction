@@ -1,13 +1,10 @@
 import { getAppDb } from "@/lib/db/app";
-import { googleReviewUrl, loadLink, recordReviewOpen, TOKEN_PATTERN } from "@/lib/links";
+import { BOT_PATTERN, googleReviewUrl, loadLink, recordReviewOpen, TOKEN_PATTERN } from "@/lib/links";
 import { log } from "@/lib/log";
 import { clientKey, hit } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-// Link-preview fetchers and crawlers open links the customer never tapped. They are sent on without being counted.
-const BOT = /bot|crawl|spider|preview|facebookexternalhit|whatsapp\/|slurp|headless|curl|wget|python-requests|go-http-client/i;
 
 const HEADERS = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow" };
 
@@ -31,7 +28,8 @@ async function open(request: Request, context: { params: Promise<{ token: string
     const target = googleReviewUrl(link.googlePlaceId);
     if (!target) return page(503, "The review page is not set up yet. Please try again later.");
 
-    const human = record && !BOT.test(request.headers.get("user-agent") ?? "");
+    // Preview fetchers are sent on without being counted.
+    const human = record && !BOT_PATTERN.test(request.headers.get("user-agent") ?? "");
     if (human && (await hit(db, `review-open:${clientKey(request)}`, 60, 60 * 60)).allowed) {
       // A failure to note the visit must never stop the customer reaching Google.
       await recordReviewOpen(db, link.tenantId, link.requestId).catch((error) => log("error", "review open not recorded", { error: error instanceof Error ? error.message : String(error) }));

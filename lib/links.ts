@@ -1,12 +1,16 @@
 import { and, eq, sql } from "drizzle-orm";
 import { customers, linkEvents, reviewRequests, tenants, tenantSettings } from "@/lib/db/schema";
 import { withTenant, type Db } from "@/lib/db/tenant";
+import { businessTypeOf, type AiQuickCache, type BusinessType, type FormConfig } from "@/lib/form";
 
 /**
  * What the two buttons in the customer's message point at. The token is 128 random bits: it is the only thing that says
  * which business and which customer a visit belongs to, so it is checked for shape before it touches the database.
  */
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{22,64}$/;
+
+/** Link-preview fetchers and crawlers open links the customer never tapped, so their visits are not counted. */
+export const BOT_PATTERN = /bot|crawl|spider|preview|facebookexternalhit|whatsapp\/|slurp|headless|curl|wget|python-requests|go-http-client/i;
 
 export interface LinkContext {
   tenantId: string;
@@ -16,6 +20,11 @@ export interface LinkContext {
   service: string;
   status: string;
   googlePlaceId: string | null;
+  /** False when the sender gave no name and the business's stand-in was stored. */
+  nameKnown: boolean;
+  businessType: BusinessType;
+  formConfig: FormConfig;
+  aiQuick: AiQuickCache | null;
 }
 
 /** Finds the request a link belongs to, without knowing the business first (through the one allowed lookup). */
@@ -31,15 +40,28 @@ export async function loadLink(db: Db, token: string): Promise<LinkContext | nul
     const [customer] = await tx.select({ name: customers.name }).from(customers).where(eq(customers.id, request.customerId));
     const [tenant] = await tx.select({ name: tenants.name, status: tenants.status }).from(tenants);
     if (!customer || !tenant || tenant.status !== "active") return null;
-    const [settings] = await tx.select({ placeId: tenantSettings.googlePlaceId }).from(tenantSettings);
+    const [settings] = await tx
+      .select({
+        placeId: tenantSettings.googlePlaceId,
+        defaultService: tenantSettings.defaultServiceLabel,
+        defaultName: tenantSettings.defaultCustomerName,
+        businessType: tenantSettings.businessType,
+        formConfig: tenantSettings.formConfig,
+        aiQuick: tenantSettings.aiQuick,
+      })
+      .from(tenantSettings);
     return {
       tenantId: row.tenant_id,
       requestId: request.id,
       customerName: customer.name,
       business: tenant.name,
-      service: request.serviceLabel ?? tenant.name,
+      service: request.serviceLabel ?? settings?.defaultService ?? tenant.name,
       status: request.status,
       googlePlaceId: settings?.placeId ?? null,
+      nameKnown: customer.name.trim().toLowerCase() !== (settings?.defaultName ?? "there").trim().toLowerCase(),
+      businessType: businessTypeOf(settings?.businessType),
+      formConfig: settings?.formConfig ?? {},
+      aiQuick: settings?.aiQuick ?? null,
     };
   });
 }
@@ -59,4 +81,9 @@ export async function recordReviewOpen(db: Db, tenantId: string, requestId: stri
     await tx.insert(linkEvents).values({ tenantId, requestId, kind: "review" });
     await tx.update(reviewRequests).set({ status: "link_opened" }).where(and(eq(reviewRequests.id, requestId), eq(reviewRequests.status, "sent")));
   });
+}
+
+/** Notes that the private feedback page was opened, whether or not anything was written there. */
+export async function recordPrivateOpen(db: Db, tenantId: string, requestId: string): Promise<void> {
+  await withTenant(db, tenantId, (tx) => tx.insert(linkEvents).values({ tenantId, requestId, kind: "private" }));
 }
